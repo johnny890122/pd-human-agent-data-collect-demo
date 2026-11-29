@@ -80,55 +80,30 @@ async function getFingerprintAgent(): Promise<any> {
 /**
  * Generate device fingerprint
  * Uses browser attributes: Canvas, WebGL, fonts, timezone, screen, etc.
- * 
- * @returns Fingerprint ID with prefix indicating type
+ *
+ * @returns `hash` (same value on every call, nothing random) and whether it is unique enough
+ *          to identify the device by itself; null with Do Not Track or when it fails
  */
-async function generateFingerprint(): Promise<string> {
-  // Check DNT (Do Not Track) header
-  if (isDNTEnabled()) {
-    console.log('[Fingerprint] DNT enabled, using anonymous mode');
-    return generateRandomId('dnt');
-  }
-  
+async function generateFingerprint(): Promise<{ hash: string; unique: boolean } | null> {
+  if (isDNTEnabled()) return null;
+
   try {
-    // Get or initialize FingerprintJS agent
     const fp = await getFingerprintAgent();
-    if (!fp) {
-      console.warn('[Fingerprint] Agent not available, using fallback');
-      return generateRandomId('fallback');
-    }
-    
-    // Generate fingerprint
+    if (!fp) return null;
+
     const result = await fp.get();
-    
-    // Check confidence score
-    const confidence = result.confidence?.score ?? 1.0;
-    
-    if (confidence < 0.5) {
-      console.warn('[Fingerprint] Low confidence score:', confidence);
-      // Hybrid ID: combine fingerprint with random component
-      const fpHash = result.visitorId.substring(0, 8);
-      const randomPart = generateRandomId('hybrid').substring(7, 15);
-      return `fp-${fpHash}-${randomPart}`;
-    }
-    
-    // Return fingerprint-based ID
-    return `fp-${result.visitorId}`;
-    
+    // Android is always 0.4 and most Safari 0.3: same-model phones can share a visitorId
+    return { hash: `fp-${result.visitorId}`, unique: (result.confidence?.score ?? 1.0) >= 0.5 };
   } catch (error) {
     console.error('[Fingerprint] Generation failed:', error);
-    return generateRandomId('fallback');
+    return null;
   }
 }
 
 /**
- * Get or create a participant ID using device fingerprinting
- * 
- * Strategy:
- * 1. Check if fingerprint matches stored fingerprint → reuse ID
- * 2. New fingerprint → create new ID
- * 3. Migrate old random IDs to fingerprint-based IDs
- * 
+ * Get or create a participant ID (REQ-311). The browser keeps the ID, so every invite link
+ * sees the same one (REQ-313.1); it is replaced only when the fingerprint changes.
+ *
  * @returns Promise<string> Participant ID
  */
 export async function getParticipantId(): Promise<string> {
@@ -136,44 +111,28 @@ export async function getParticipantId(): Promise<string> {
   if (typeof window === 'undefined' || !window.localStorage) {
     return generateRandomId('server');
   }
-  
+
   try {
-    // Check stored values
+    const fingerprint = await generateFingerprint();
+    // Read after the await, so two concurrent first calls agree on one ID
     const storedId = localStorage.getItem(PARTICIPANT_ID_KEY);
-    const storedFingerprint = localStorage.getItem(FINGERPRINT_KEY);
-    
-    // Generate current fingerprint
-    const currentFingerprint = await generateFingerprint();
-    
-    // If fingerprint matches stored fingerprint, reuse existing ID
-    if (storedFingerprint === currentFingerprint && storedId) {
-      console.log('[Fingerprint] Reusing existing ID (fingerprint match)');
+    if (storedId && (!fingerprint || localStorage.getItem(FINGERPRINT_KEY) === fingerprint.hash)) {
       return storedId;
     }
-    
-    // Fingerprint changed or doesn't exist
+
     let participantId: string;
-    
-    if (!storedId) {
-      // No stored ID: use new fingerprint as ID
-      participantId = currentFingerprint;
-      console.log('[Fingerprint] Created new ID:', participantId.substring(0, 15) + '...');
-    } else if (!storedId.startsWith('fp-') && !storedId.startsWith('dnt-') && !storedId.startsWith('fallback-')) {
-      // Legacy random ID: migrate to fingerprint-based
-      console.log('[Fingerprint] Migrating legacy random ID to fingerprint');
-      participantId = currentFingerprint;
+    if (!fingerprint) {
+      participantId = generateRandomId(isDNTEnabled() ? 'dnt' : 'fallback');
+    } else if (fingerprint.unique) {
+      participantId = fingerprint.hash;
     } else {
-      // Fingerprint changed: likely browser config changed or different device
-      console.log('[Fingerprint] Fingerprint changed, creating new ID');
-      participantId = currentFingerprint;
+      // Random part added once, here, so that two same-model phones stay two people (BUG-019)
+      participantId = `${fingerprint.hash.slice(0, 11)}-${generateRandomId('r').slice(2, 10)}`;
     }
-    
-    // Store both ID and fingerprint
+
     localStorage.setItem(PARTICIPANT_ID_KEY, participantId);
-    localStorage.setItem(FINGERPRINT_KEY, currentFingerprint);
-    
+    if (fingerprint) localStorage.setItem(FINGERPRINT_KEY, fingerprint.hash);
     return participantId;
-    
   } catch (error) {
     console.error('[Fingerprint] Error in getParticipantId:', error);
     // Critical error: use fallback

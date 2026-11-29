@@ -39,6 +39,9 @@ This document is the single source of truth for the functional and non-functiona
 | 2026-10-01 | **IRB REVISION** Figure legibility — legend, captions, minimum sizes (REQ-409) | Responds to IRB comment 1「適度調整圖片尺寸及解析度，並補充相對應的說明，以利參與者理解欲傳達的訊息及內容」. A new `GraphLegend` explains every visual encoding of `NetworkGraph`; captions (圖說) are added under the intro figures; the "?" markers, scenario graph and intro interaction list are enlarged; 2× DPR screenshots with a caption index are produced for the IRB packet. |
 | 2026-10-01 | **PROCESS** Before/after screenshot evidence report (NFR-7) | Every participant-facing edit made for the IRB is captured before and after the change from the same seeded fixture (seeded randomness, frozen animations, desktop + phone at 2× DPR) and compiled into a PDF report via `npm run irb:shots` / `npm run irb:report`. |
 | 2026-10-01 | **ISSUES FOUND** Admin auth not enforced in resolvers (BUG-006); group view limited to 100 submissions (BUG-007) | Found during the IRB audit. BUG-007 is fixed by REQ-408.7; BUG-006 is partially addressed by REQ-408.8 (PII queries guarded) — admin mutations remain open. |
+| 2026-11-29 | **BUG FIX** Progress column always 0% (BUG-021, REQ-302, REQ-309) | 「View Sessions」shows the share of scenarios that reached their target. |
+| 2026-11-29 | **PROCESS** E2E covers deleting a session (EC-15, NFR-8.1) | The e2e run deletes throwaway sessions with both buttons and checks the confirmation, Cancel, the failure and success toasts, the cascade, the freed device and the admin-login guard. |
+| 2026-11-29 | **ADMIN CAPABILITY** Delete-session buttons (REQ-304.1, BUG-006) | The session list and the session page get a「Delete」button so testers can remove a test session (and free their device, REQ-313.1). `deleteSessionGroup` now requires the admin login. |
 | 2026-11-15 | **PROCESS** Full-flow end-to-end test with a review report (NFR-8); partner pairing never matches (BUG-008); registration code lost on refresh (BUG-009) | `npm run test:e2e` runs admin launch → invite link → participant survey → debrief → payment ledger export against an in-memory MongoDB in real Chrome, and writes a screenshot report. Writing the test exposed BUG-008 (the 搭檔 decision is a 50/50 draw, not a real participant's answer); its first run found BUG-009 (a refresh after outro step 1 saves the registration code as `unknown`). |
 | 2026-11-15 | **BUG FIX** Registration code survives a refresh (REQ-403.1, BUG-009) | The code entered on outro step 1 is kept in the browser per submission and restored after a refresh; the final submit never saves `unknown`. |
 | 2026-11-15 | **PROCESS** E2E edge cases EC-1…EC-13 (NFR-8.1); full group never closes (BUG-010) | Leave/refresh/return/Back, attend twice, another device, full group, non-Chrome, unknown link, API misuse. 12 of 13 cases pass or are recorded as observations; EC-9 fails (BUG-010). Open Questions #10–#13 list the observations that need a decision. |
@@ -48,6 +51,9 @@ This document is the single source of truth for the functional and non-functiona
 | 2026-11-17 | **PROCESS** Simulated pilot data check (NFR-9) | `npm run sim:data` fills a local study with simulated participants of known behaviour (personas), exports the research CSV and the payment ledger from the admin page, and checks every value against what was sent, so data problems are found before real participants are recruited. |
 | 2026-11-18 | **DATA CAPTURE** Consent checkbox and consent record (REQ-417); device type and browser recorded (REQ-418) | From the data review's 「not recorded」 list. The welcome page gets 「我已閱讀並同意參與本研究」; the submission stores when the participant consented and to which text version, and the device type (mobile / desktop) and user agent of the device that started it. |
 | 2026-11-18 | **SCHEMA FIX** Registration code and email get their own fields (BUG-015); questionnaire answers stored as booleans (REQ-416) | `Submission.demographics` (`age` / `gender` / `education`) held the registration code in `gender`, the email in `education` and a number parsed from the code in `age`. It is replaced by `Submission.registrationCode` and `Submission.email`; `completeSurvey(submissionId, registrationCode, email, questionnaire)`. Each Q1–Q8 answer is now `answer: Boolean` (true = the first option: 同意 / 好 / 管制); the research CSV shows `true` / `false`. No data migration: the production database was empty. |
+| 2026-11-29 | **DATA INTEGRITY** One device takes part once across all invite links (REQ-313.1); stable participant ID on phones (BUG-019, REQ-311) | The duplicate check was per link, so a device could join again through another group's link. A device that has started in one link is now turned away from every other link. On Android and most Safari browsers the participant ID changed on every call, so even the same link did not detect them; the browser now keeps the ID. |
+| 2026-11-29 | **BUG FIX** 「不給予」 on the decision line uses dark text (BUG-020, REQ-409.6) | White text on the light label was hard to read; it now matches the history labels. |
+| 2026-11-29 | **BUG FIX** Introduction history no longer shows a decision by 您 (BUG-018, REQ-401.1) | The participant has not played yet, so the demo arrow 您 → 搭檔 is replaced by 搭檔 → 參與者 1. |
 | 2026-11-19 | **DATA FORMAT** Q1–Q8 stored as the option text again (REQ-416); 「Answered At」 is an ISO date (BUG-017, REQ-362) | Booleans (true = first option) were easy to misread — for Q8 true meant 管制 — so the database and the research CSV hold the option text (同意 / 不同意 / 好 / 不好 / 管制 / 開放) again. 「Answered At」 came out as epoch milliseconds while every other time column is ISO 8601; all time columns are now ISO. No data migration: the production database was empty. |
 | 2026-11-19 | **DATA EXPORT** Email added to the research CSV (REQ-362); welcome footer reworded (REQ-417) | By the research team's decision the research CSV gets an 「Email」 column after 「Registration Code」 (reverses the 2026-11-17 choice to keep it only in the payment ledger). The welcome footer drops 「，不收集個資」, which was untrue now that an email and the user agent are collected. |
 | 2026-11-19 | **SECURITY** Bot-check cookie is signed (BUG-016, REQ-102, NFR-3) | The `turnstile_verified` cookie held the plain value `true`, so any script could skip Turnstile by setting it (the production e2e did exactly this, so the real Cloudflare check was never exercised). The cookie now holds a server-signed token that expires after 2 h; a forged or expired cookie counts as not verified. The server refuses to start in production without `JWT_SECRET`. Test scripts obtain a real cookie from `POST /api/turnstile/verify`. |
@@ -169,14 +175,24 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 - **REQ-301 — Create a SessionGroup.** ✅ **USES NEW API (2026-04-29)** Admin specifies `name`, optional `description`, `edgeCount` (k, 1–12), `focalNode`, `opponentNode`, `sampleSize`. The system enumerates **all** C(12, k) edge combinations, generates independent `Scenario` documents per combination, and inserts one `Session` per combination linked to the new `SessionGroup` via `groupId`.
   - *Acceptance:* `createBatchSessions` mutation rejects `edgeCount < 1`, `edgeCount > 12`, or combinations exceeding the 1000 cap. On success, returns `{ groupId, sessionsCreated, sessionIds[] }`. The group's status transitions from `creating` -> `active`. Verified with k=2: 66 sessions, 264 scenarios.
   
-- **REQ-302 — Group monitoring table (`GroupsTable`).** Lists all `SessionGroup` documents with progress (`completedSessions / totalSessions`) and status (`creating | active | completed | archived`).
-  - *Acceptance:* Completion percentage is derived consistently with `SessionGroup.completionPercentage` virtual field.
+- **REQ-302 — Group monitoring table (`GroupsTable`).** Lists all `SessionGroup` documents with their progress.
+  - *Acceptance (amended 2026-11-29, BUG-021):* Progress = `completionPercentage` as defined in REQ-309: scenarios that reached `targetSizePerScenario` / `totalScenarios` × 100. Shown as a whole number rounded down, so 100% appears only when every scenario reached its target. (Replaces `completedSessions / totalSessions`.)
   
 - **REQ-303 — Group detail view (`/admin/view/batch/:groupId`).** Lists every `Session` belonging to the group with per-session submission counts and survey links.
   - *Acceptance:* Sessions are loaded via `sessionsByGroup(groupId)` query and ordered by `createdAt` ascending. URLs use `?sessionId=` format.
   
 - **REQ-304 — Group lifecycle controls.** Admin can update a group's status (via `updateSessionGroupStatus`) or delete a group (via `deleteSessionGroup`, which cascades and deletes all child `Session` and `Submission` documents).
   - *Acceptance:* `updateSessionGroupStatus` rejects any status not in the enum. `deleteSessionGroup` returns `true` only if the group existed and was removed.
+
+- **REQ-304.1 — Delete a session from the admin console.** 📋 **NEW 2026-11-29** The admin can delete a session (group) with a button in each row of「View Sessions」and on the session's page.
+  - *Rationale:* testing needs a way to remove test sessions; it is also how a tester frees their device (REQ-313.1).
+  - *Acceptance:*
+    - Clicking asks for confirmation, naming the session and warning that all its sessions and submissions are deleted and cannot be restored. Cancel changes nothing.
+    - On success a toast is shown and the session leaves the list; from the session page the admin returns to the list. On failure an error toast is shown and nothing changes.
+    - The cascade of REQ-304 also removes the group's scenarios.
+    - `deleteSessionGroup` requires the admin login (`Unauthorized` otherwise).
+    - Available in every environment, production included. Export the data first if it must be kept.
+    - *Verified by:* EC-15 (NFR-8.1).
 
 ### REQ-305 — Mixed Mode Launch (`/admin/mixed`) ✅ **IMPLEMENTED 2026-04-29**
 
@@ -201,6 +217,15 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
     - The GraphQL `startSurvey` mutation signature is updated to `startSurvey(sessionId: String!, participantId: String): Submission`.
     - `SurveyWelcome.tsx` MUST call `getParticipantId()` and pass the result to `startSurvey`.
   - *Scope:* Applies to all three modes. Manual/Batch: `participantId` may be null (no fingerprinting enforced, but no duplicate submission possible either since the session full-check still applies). Mixed: `participantId` is always set via device fingerprinting (REQ-311).
+
+- **REQ-313.1 — One device, one participation, across all invite links.** 📋 **NEW 2026-11-29** A device that has started the experiment through one invite link (finished or not) MUST NOT start it again through any other link: another Mixed Mode group, or a single-session link.
+  - *Started* means a session or submission already exists for the device's `participantId` (created when the participant presses start after the intro). Leaving during the intro does not count (REQ-307). An invalidated submission (REQ-350) still counts; deleting the group removes its records and frees the device.
+  - *Acceptance:*
+    - Opening another group's invite link shows 「無法參與實驗」 on arrival, before the intro, and creates nothing.
+    - `startMixedSession` and `startSurvey` refuse with `ALREADY_PARTICIPATED`, also when the intro of the second link was already open; the participant sees the same message.
+    - The original link still resumes an unfinished participant (REQ-313, REQ-404).
+    - A single-session link (REQ-207, existing links only) is refused when the participant presses start.
+  - *Limits:* detection is per browser. Another device, another browser, or (on phones and Safari) a private window or cleared site data counts as new. Researchers testing with one browser must delete the test group first.
 
 - **REQ-312 — Mixed Mode Config Fields Are Mandatory.** 🔧 **IN PROGRESS** (2026-05-04) When creating a Mixed Mode `SessionGroup`, the three configuration fields `maxK`, `scenariosPerSession`, and `targetSizePerScenario` MUST be provided and MUST be valid positive integers. The system MUST reject any attempt to create a Mixed Mode group without all three fields.
   - *Rationale:* These fields are the complete definition of a Mixed Mode experiment. Without them, `createMixedGroup` cannot generate a scenario pool (`maxK`), cannot create personalized sessions (`scenariosPerSession`), and cannot track group completion (`targetSizePerScenario`). Previously they were `required: false` which allowed silent partial configurations that would fail at runtime.
@@ -232,6 +257,7 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
     - Fallback to random ID if fingerprinting fails (e.g., privacy-focused browsers)
     - Store fingerprint hash (not raw data) in `Session.metadata.participantId` and `Submission.participantId`
     - Participant ID should be stable across browser sessions but change if significant browser config changes
+    - *2026-11-29 (BUG-019):* the browser stores the ID and reuses it, on every link, while the fingerprint matches. When the fingerprint is not unique enough (library confidence below 0.5: Android, most Safari) a random suffix is added **once**, when the ID is first created, so two phones of the same model are not taken for one person. When no fingerprint is available (Do Not Track, library failure) the stored ID is reused.
     - Display fingerprinting attribution notice in survey welcome page per library licensing requirements
   - *Technical Constraints:*
     - Must work in all major browsers (Chrome, Firefox, Safari, Edge)
@@ -447,6 +473,9 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 
 - **REQ-401 — Sequential routing.** ✅ **UPDATED 2026-04-29** A participant opening `/survey/welcome?sessionId=<id>` (Manual/Batch modes) or `/survey/welcome?groupId=<id>&mode=mixed` (Mixed mode) is guided through `welcome` -> `intro/:step` -> `scenarios/:scenarioIdx` -> `outro`.
   - *Acceptance:* Direct navigation to a step out of order (e.g., `scenarios/3` with no resumable session) creates an entry from the start and saves session state. Mixed mode URLs first create/retrieve a personalized session via `startMixedSession`. All URLs now use `sessionId` format (setupId deprecated).
+
+- **REQ-401.1 — Demo history in the introduction (BUG-018).** 📋 **NEW 2026-11-29** The example history shown on the introduction pages (互動紀錄, 提示2, 提示3) MUST NOT contain an arrow from 您 to anyone: the participant has not played yet. This is the same rule the real scenarios follow (no edge starts at the focal node).
+  - *Acceptance:* the demo has four past interactions: 搭檔 → 參與者 1 (不給予), 搭檔 → 您 (給予), 參與者 1 → 參與者 2 (不給予), 參與者 2 → 參與者 1 (給予). The text list beside the graph on 互動紀錄 shows all four, grouped as 「與您或搭檔相關的互動」 and 「另一對參與者的互動」. The only arrow from 您 is the dashed current-decision arrow on 提示3.
    
 - **REQ-402 — Per-scenario response capture.** ✅ **UPDATED 2026-04-28** Each scenario captures one `cooperationProbability` in `[0, 1]`. Answers are upserted by `scenarioId` (UUID reference to `Scenario._id`), with latest write wins per scenario.
   - *Acceptance:* `saveSurveyAnswer(submissionId, scenarioId, probability)` rejects values outside `[0, 1]` with the error `cooperationProbability must be between 0 and 1`. The mutation updates both `Submission.results` and atomically increments `Scenario.responseCount`.
@@ -530,6 +559,11 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 
 - **REQ-408.4 — Email step repeats the amount, form and timing.** Outro step 3 MUST state the amount (新台幣 Z 元), the payment form (電子禮券) and the timing, consistent with the intro. This replaces the old「現金禮券」/「盡快」wording that contradicted the intro's「現金報酬」.
 
+- **REQ-408.10 — The debrief card says the experiment is not over yet.** 📋 **NEW 2026-11-29** The note under the amount on outro step 2 MUST read, at body size (`text-sm`):
+  「**實驗尚未結束！**請完成以下兩個步驟：1. 點選「繼續」，填寫一份簡短問卷　2. 填寫您的 Email 並送出」（the two steps as a numbered list），followed by「報酬將以電子禮券的形式，於實驗結束後盡快寄送到您填寫的 Email。」
+  - *Rationale:* A research assistant reported that participants may not realise an email is still required after seeing their result. Only a submitted email completes the submission and puts it in the payment ledger.
+  - *Acceptance:* The payment form and timing come from `PAYMENT_METHOD_TEXT` and `PAYMENT_TIMELINE_TEXT` (REQ-408.1).
+
 - **REQ-408.5 — Payout persisted server-side.** `drawRealisedRound` MUST compute `realisedPoints = payoffPoints(myDecisions[r], opponentDecisions[r])` and `payoutNtd = totalPayoutNtd(realisedPoints)` for the realised round r, and persist both on `Submission` together with the existing draw fields. Repeat calls return the persisted values; submissions drawn before this change are backfilled on next access.
   - *Acceptance:* The `Submission` and `DebriefResult` GraphQL types expose `realisedPoints: Int` and `payoutNtd: Int`. Refreshing the debrief never changes the amount.
 
@@ -582,6 +616,9 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 - **REQ-409.5 — Legend and captions open on tap.** 📋 **NEW 2026-11-16** The 圖例 (REQ-409.1) and every 圖說 (REQ-409.2) MUST be collapsed by default and open when the participant taps their header, because together they take up most of a phone screen. The header shows 圖例 / 圖說 with 「點擊展開」 while closed and 「收合」 while open; the content is unchanged.
   - *Acceptance:* On intro steps 0, 2–5 and every scenario, the legend and captions render closed; tapping the header opens them and tapping again closes them; keyboard (Enter/Space) works; nothing else on the page moves when they are closed.
   - *IRB note:* REQ-409.1/409.2 were added in response to IRB comment 1 and were visible by default; collapsing them should be mentioned to the IRB if the approved materials show them open.
+
+- **REQ-409.6 — Label text color (BUG-020).** 📋 **NEW 2026-11-29** Every 「不給予」 label on `NetworkGraph`, on past interactions and on the current-decision line, MUST use dark text on its light background.
+  - *Acceptance:* on 提示3 and on every scenario page, a slider value below 50 shows 「不給予」 in the same dark color as the history labels. 「給予」, 「中立」 and 「未決策」 keep white text.
 
 - **REQ-409.4 — High-resolution screenshots for the IRB packet.** Every participant-facing screen MUST be available as a 2× DPR PNG (desktop 1440×900 and phone 390×844), with a caption index `docs/irb/figures.md` (figure number → screen → caption).
 
@@ -672,7 +709,9 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
     | EC-11 | Invite link with an unknown group | 「找不到此實驗」 on arrival, no 開始實驗, no session (REQ-405.2) |
     | EC-12 | Direct API misuse | Probability outside [0, 1] rejected (REQ-402); starting without Turnstile, or with a hand-written `turnstile_verified=true` cookie, rejected (REQ-100, REQ-102.1); participant data without admin login rejected (REQ-408.8); changing an answer of a completed submission, or completing it again, rejected (REQ-402.4, BUG-012); completing without the questionnaire rejected (REQ-416) |
     | EC-13 | No participant has completed yet | Export Payments disabled (REQ-408.7) |
-  - *Roadmap (NFR-8.2, added 2026-11-15):* the report MUST open with a roadmap that shows every test case on the participant journey at a glance: one row per stage (admin setup → invite link → intro → scenarios → outro & debrief → coming back → payment ledger → direct API), the happy-path result for that stage, and each edge case as a chip coloured by its result (pass / fail / observed / not run). Each chip links to the step that ran it. A case added to the catalogue but not placed on the roadmap fails the run.
+    | EC-14 | Same device opens another group's invite link | 「無法參與實驗」 on arrival; nothing created; API start refused (REQ-313.1) |
+    | EC-15 | Admin deletes a session, from「View Sessions」and from the session page | Delete without a valid admin login refused (`Unauthorized`; the button shows an error toast and nothing changes); Cancel changes nothing; the confirmation names the session; on confirm a success toast, the session leaves the list (the session page returns to it), its sessions, submissions and scenarios are gone, other sessions are untouched, and the device can take part again (REQ-304.1, REQ-313.1) |
+  - *Roadmap (NFR-8.2, added 2026-11-15):* the report MUST open with a roadmap that shows every test case on the participant journey at a glance: one row per stage (admin setup → invite link → intro → scenarios → outro & debrief → coming back → payment ledger → direct API → removing a session), the happy-path result for that stage, and each edge case as a chip coloured by its result (pass / fail / observed / not run). Each chip links to the step that ran it. A case added to the catalogue but not placed on the roadmap fails the run.
   - *PC + phone (NFR-8.3, added 2026-11-16):* `npm run test:e2e` runs the journey and every edge case twice — on a PC (1440×900) and with every participant on a phone (390×844, touch, mobile Chrome user agent; the admin stays on desktop) — and writes **one** report, `test-results/e2e/<timestamp>/report.html` + `report.pdf`, that compares the two: the roadmap and edge-case table show a PC and a phone result for every case, every check shows both results, and each participant screenshot is shown next to its phone counterpart (admin pages are desktop-only, so they are shown once, PC only). The run passes only if both pass. `npm run test:e2e:pc` / `npm run test:e2e:mobile` run one device on its own.
 
 - **NFR-9 — Simulated pilot data check:** 📋 **NEW 2026-11-17** Before real participants are recruited, one command (`npm run sim:data`) MUST fill a study with simulated participants and prove that the data the researcher will analyse is complete, correct and analysable. It runs locally against an isolated in-memory MongoDB, with no manual steps.
@@ -738,7 +777,15 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 
 - **Symptom**: `server.js` verifies the admin JWT and puts `isAdmin` in the GraphQL context, but no resolver reads it. Anyone who can reach `/graphql` can run admin operations such as `deleteSessionGroup` or `invalidateSubmission`, and could read participant email through `recentSubmissions`.
 - **Partial fix (2026-10-01, REQ-408.8)**: The queries that return participant email (`recentSubmissions`, `submissionsByGroup`) now require `context.isAdmin`.
+- **Partial fix (2026-11-29, REQ-304.1)**: `deleteSessionGroup` now requires `context.isAdmin`.
 - **Remaining**: Guard every admin-only mutation and query with the same `requireAdmin(context)` helper. Also make sure `JWT_SECRET` is set in production — `server.js` otherwise signs and verifies tokens with the literal `'fallback_secret'`.
+
+
+**BUG-021**: Progress column always shows 0%
+
+- **Symptom**: Every row of「View Sessions」shows 0%, also for a group whose scenarios all reached their target.
+- **Cause**: the `SessionGroup.completionPercentage` virtual returned a placeholder 0 for Mixed Mode; the calculation REQ-309 describes was never implemented.
+- **Fix (2026-11-29)**: `completionPercentage` is computed from the group's scenarios (REQ-302, REQ-309).
 
 
 **BUG-008**: Partner pairing never matches a real participant
@@ -791,6 +838,21 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 - **Root Cause**: The outro reused the `completeSurvey(demographics)` payload of an earlier demographics form that is no longer shown.
 - **Fix (2026-11-18, REQ-403)**: `Submission.registrationCode` and `Submission.email` replace `demographics`; the GraphQL `Demographics` / `DemographicsInput` types are removed; `completeSurvey(submissionId, registrationCode, email, questionnaire)`.
 
+**BUG-020**: 「不給予」 on the decision line has white text — ✅ **FIXED 2026-11-29** (REQ-409.6)
+- **Symptom**: Below 50, the decision label showed white text on a light gray background; the history labels show dark text.
+- **Root Cause**: The decision label in `NetworkGraph.tsx` set its text color to white for every state.
+- **Fix**: Dark text for the 「不給予」 state.
+
+**BUG-019**: Phones get a new participant ID on every call — ✅ **FIXED 2026-11-29** (REQ-311)
+- **Symptom**: On Android and most Safari browsers a returning participant was not recognised, even through the same link. Found by reading the code; not reproduced on a real phone. The e2e phone run emulates a phone on a Mac, where the confidence is 0.5, so it passed.
+- **Root Cause**: `utils/participantId.ts` added a random part to every low-confidence fingerprint and compared the result, random part included, with the stored one. FingerprintJS fixes the confidence of Android at 0.4.
+- **Fix**: Compare and store the fingerprint without the random part; add the random part only when creating the ID.
+
+**BUG-018**: Introduction history shows a past decision by 您 — ✅ **FIXED 2026-11-29** (REQ-401.1)
+- **Symptom**: The example history on the introduction pages had an arrow 您 → 搭檔, although the participant has never played.
+- **Root Cause**: The demo edge list in `SurveyIntro.tsx` was built by hand and did not apply the no-outgoing-edge rule of the real scenarios.
+- **Fix**: The edge is replaced by 搭檔 → 參與者 1.
+
 **BUG-017**: 「Answered At」 exported as epoch milliseconds
 
 - **Symptom**: The research CSV's 「Answered At」 held numbers like `1795059162125`, while 「Consented At」, 「Submission Created At」 and 「Submission Completed At」 are ISO 8601 dates. Found in the 2026-11-17 data review.
@@ -817,6 +879,7 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 | BUG-015 | Registration code and email stored as `demographics.gender` / `demographics.education` | 2026-11-18 | ✅ Fixed (REQ-403) |
 | BUG-016 | The bot-check cookie was the plain value `true`; any script could set it and skip Turnstile | 2026-11-19 | ✅ Fixed (REQ-102.1) |
 | BUG-017 | 「Answered At」 exported as epoch milliseconds instead of an ISO date | 2026-11-19 | ✅ Fixed (REQ-362) |
+| BUG-020 | 「不給予」 on the decision line had white text on a light background | 2026-11-29 | ✅ Fixed (REQ-409.6) |
 | BUG-007 | Group detail view and research CSV only see the 100 most recent submissions across all sessions | 2026-10-01 | ✅ Fixed (REQ-408.7) |
 
 **BUG-001**: [`NetworkGraph.tsx`](../components/NetworkGraph.tsx) had multiple locations where `activeEdges` could be undefined, causing crashes. Fixed by adding defensive checks: `scenario?.activeEdgeIds || setup?.activeEdgeIds || []`.

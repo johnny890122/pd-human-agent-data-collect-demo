@@ -4,6 +4,17 @@ import { fetchAllSessionGroups, SessionGroup, deleteSessionGroup } from '../util
 import { toast } from 'react-hot-toast';
 import { getFocalGroupLabel, getPartnerGroupLabel } from '../utils/nodeDisplay';
 
+// REQ-304.1: shared by the list and the group page. True only when the group was removed.
+export const confirmDeleteGroup = async (groupId: string, groupName: string): Promise<boolean> => {
+  if (!window.confirm(`Are you sure you want to delete group "${groupName}"?\n\nThis will delete all sessions and submissions in this group. This action cannot be undone!`)) {
+    return false;
+  }
+  const success = await deleteSessionGroup(groupId); // returns false on error
+  if (success) toast.success('Group deleted');
+  else toast.error('Failed to delete');
+  return success;
+};
+
 const GroupsTable: React.FC = () => {
   const [groups, setGroups] = useState<SessionGroup[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,25 +39,11 @@ const GroupsTable: React.FC = () => {
   };
 
   const handleDelete = async (groupId: string, groupName: string) => {
-    if (!window.confirm(`Are you sure you want to delete group "${groupName}"?\n\nThis will delete all sessions and submissions in this group. This action cannot be undone!`)) {
-      return;
-    }
-
     setDeletingId(groupId);
-    try {
-      const success = await deleteSessionGroup(groupId);
-      if (success) {
-        toast.success('Group deleted');
-        setGroups(groups.filter(g => g._id !== groupId));
-      } else {
-        toast.error('Failed to delete');
-      }
-    } catch (error) {
-      console.error('Failed to delete group:', error);
-      toast.error('Failed to delete');
-    } finally {
-      setDeletingId(null);
+    if (await confirmDeleteGroup(groupId, groupName)) {
+      setGroups(prev => prev.filter(g => g._id !== groupId));
     }
+    setDeletingId(null);
   };
 
   if (loading) {
@@ -142,7 +139,7 @@ const GroupsTable: React.FC = () => {
                     <td className="py-3">
                       <div className="flex items-center gap-2 min-w-[120px]">
                         <span className="text-xs font-bold text-purple-600 whitespace-nowrap">
-                          {Math.round(progress)}%
+                          {Math.floor(progress)}%
                         </span>
                         <div className="flex-1 min-w-[60px] bg-purple-100 rounded-full h-2">
                           <div
@@ -168,6 +165,13 @@ const GroupsTable: React.FC = () => {
                           className="text-purple-600 hover:text-purple-800 hover:underline font-medium"
                         >
                           View
+                        </button>
+                        <button
+                          onClick={() => handleDelete(group._id, group.name)}
+                          disabled={deletingId === group._id}
+                          className="text-red-600 hover:text-red-800 hover:underline font-medium disabled:opacity-50"
+                        >
+                          Delete
                         </button>
                       </div>
                     </td>

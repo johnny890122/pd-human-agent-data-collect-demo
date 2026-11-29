@@ -15,6 +15,18 @@ import { deviceTypeOf } from '../../utils/device.js';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const iso = (d) => (d instanceof Date ? d.toISOString() : d ?? null);
 
+// REQ-313.1: one device takes part once, whichever invite link it comes through
+// ponytail: check-then-create; two links started in the same instant both pass. Unique index if seen.
+async function tookPartElsewhere(participantId, sessionId = null) {
+  if (!participantId) return false;
+  return Boolean(
+    (await SubmissionModel.exists({ participantId })) ||
+    (await SessionModel.exists({ 'metadata.participantId': participantId, _id: { $ne: sessionId } }))
+  );
+}
+
+const ALREADY_PARTICIPATED = 'ALREADY_PARTICIPATED: this device has already taken part through another link';
+
 function requireDb() {
   if (!isDbConfigured()) {
     throw new Error('MONGODB_URI is not configured. Set it in your environment to enable persistence.');
@@ -128,7 +140,6 @@ function toGroupGraph(doc) {
     totalScenarios: doc.totalScenarios || 0,
     mode,
     status: doc.status || 'active',
-    completionPercentage: doc.completionPercentage || 0,
     createdAt: (doc.createdAt instanceof Date) ? doc.createdAt.toISOString() : null,
     updatedAt: (doc.updatedAt instanceof Date) ? doc.updatedAt.toISOString() : null,
   };
@@ -181,6 +192,17 @@ export const resolvers = {
       .map((field) => [field, (submission, _, context) => (context?.isAdmin ? submission[field] : null)]),
   ),
 
+  SessionGroup: {
+    // REQ-309: share of scenarios that reached their target. A field resolver, so it is counted only when asked for.
+    // ponytail: one count query per listed group; aggregate once if the list gets slow
+    completionPercentage: async (group) => {
+      const target = group.config?.targetSizePerScenario;
+      if (!target || !group.totalScenarios) return 0;
+      const met = await ScenarioModel.countDocuments({ groupId: group._id, responseCount: { $gte: target } });
+      return (met * 100) / group.totalScenarios;
+    },
+  },
+
   Query: {
     health: () => 'ok',
     
@@ -232,6 +254,14 @@ export const resolvers = {
       }).lean();
       
       return doc ? await toSessionGraph(doc) : null;
+    },
+    
+    participatedElsewhere: async (_, { groupId, participantId }) => {
+      requireDb();
+      await connectToDatabase();
+      // A device with a session in this group resumes it instead
+      if (await SessionModel.exists({ groupId, 'metadata.participantId': participantId })) return false;
+      return tookPartElsewhere(participantId);
     },
     
     // ========================================================================
@@ -555,6 +585,10 @@ export const resolvers = {
         }
       }
       
+      if (await tookPartElsewhere(participantId)) {
+        throw new Error(ALREADY_PARTICIPATED);
+      }
+
       // REQ-405.1: a full group takes no new participants (existing ones resumed above)
       if (group.status === 'completed') {
         throw new Error('GROUP_FULL: every scenario in this group has reached its target');
@@ -654,6 +688,11 @@ export const resolvers = {
         if (existing) {
           return toSubmissionGraph(existing);
         }
+      }
+
+      // REQ-313.1: also covers single-session links, which never call startMixedSession
+      if (await tookPartElsewhere(participantId, sessionId)) {
+        throw new Error(ALREADY_PARTICIPATED);
       }
 
       // REQ-417: no new submission without the consent given on the welcome page
@@ -919,7 +958,8 @@ export const resolvers = {
     // Admin Controls
     // ========================================================================
 
-    deleteSessionGroup: async (_, { groupId }) => {
+    deleteSessionGroup: async (_, { groupId }, context) => {
+      requireAdmin(context);
       requireDb();
       await connectToDatabase();
       

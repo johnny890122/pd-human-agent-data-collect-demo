@@ -15,7 +15,7 @@ import {
   saveSurveyAnswer,
   startSurvey,
   startMixedSession,
-  findUserSession,
+  findUserSession, participatedElsewhere,
 } from './utils/graphqlClient';
 import { loadSession, saveSession, clearSession } from './utils/surveySession';
 import { getParticipantId } from './utils/participantId';
@@ -165,7 +165,7 @@ const App: React.FC = () => {
                 const groupInfo = await fetchSessionGroup(groupIdFromUrl);
                 // A fetch error lands in the catch below and shows no gate (REQ-405.2)
                 if (!groupInfo) setEntryGate('unknown');
-                else if (groupInfo.status === 'completed') setEntryGate('full');
+                else if (groupInfo.status === 'completed' || await participatedElsewhere(groupIdFromUrl, participantId)) setEntryGate('full');
                 if (groupInfo?.config?.scenariosPerSession) {
                   setMixedModeScenariosPerSession(groupInfo.config.scenariosPerSession);
                 }
@@ -250,6 +250,7 @@ const App: React.FC = () => {
                 saveSession(sessionIdFromUrl, submission._id, location.pathname + location.search);
               } catch (e) {
                 console.error("Failed to eagerly create survey submission", e);
+                if (e instanceof Error && e.message.includes('ALREADY_PARTICIPATED')) setEntryGate('full');
               }
             }
           }
@@ -388,8 +389,8 @@ const App: React.FC = () => {
       return submission._id;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
-      // REQ-405.1: the group filled up while this visitor was reading the intro
-      if (message.includes('GROUP_FULL')) setEntryGate('full');
+      // REQ-405.1 / REQ-313.1: the group filled up, or this device started elsewhere, during the intro
+      if (message.includes('GROUP_FULL') || message.includes('ALREADY_PARTICIPATED')) setEntryGate('full');
       else setBackendNotice(`Could not start survey session: ${message}`);
       return undefined;
     }

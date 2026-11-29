@@ -196,6 +196,7 @@ export const typeDefs = `#graphql
     sessionsByGroup(groupId: ID!): [Session!]!
     activeSession: Session
     findUserSession(groupId: ID!, participantId: String!): Session
+    participatedElsewhere(groupId: ID!, participantId: String!): Boolean!
     
     # Scenario queries (NEW)
     scenario(id: ID!): Scenario

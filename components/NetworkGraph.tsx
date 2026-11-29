@@ -882,7 +882,7 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
                 fontSize="18"
                 fontWeight="800"
                 className="pointer-events-none"
-                fill="white"
+                fill={hasInteracted && visualDecision < 50 ? '#374151' : 'white'}
                 style={{ transition: 'all 0.2s ease' }}
               >
                 {!hasInteracted ? '未決策' : visualDecision > 50 ? '給予' : visualDecision < 50 ? '不給予' : '中立'}

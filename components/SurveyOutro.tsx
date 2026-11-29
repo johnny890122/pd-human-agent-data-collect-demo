@@ -334,9 +334,14 @@ const SurveyOutro: React.FC<SurveyOutroProps> = ({ results: resultsProp, onBack:
                 </span>
               </div>
             </div>
-            <p className="text-xs text-indigo-700 leading-relaxed">
-              報酬將以{PAYMENT_METHOD_TEXT}的形式，於{PAYMENT_TIMELINE_TEXT}寄送到您稍後填寫的 Email。
-            </p>
+            <div className="text-sm text-indigo-900 leading-relaxed space-y-1">
+              <p className="font-bold">實驗尚未結束！請完成以下兩個步驟：</p>
+              <ol className="list-decimal pl-5">
+                <li>點選「繼續」，填寫一份簡短問卷</li>
+                <li>填寫您的 Email 並送出</li>
+              </ol>
+              <p>報酬將以{PAYMENT_METHOD_TEXT}的形式，於{PAYMENT_TIMELINE_TEXT}寄送到您填寫的 Email。</p>
+            </div>
           </div>
 
           <button

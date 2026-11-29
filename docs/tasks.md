@@ -3353,3 +3353,81 @@ saveSession(currentId, submission._id, path);
 **Implementation notes (2026-11-19)**:
 - **Local verification**: `npm run test:e2e` PASS — PC 133/133, phone 133/133 (`test-results/e2e/20261119_120004/`): DB and CSV Q1–Q8 = the clicked option text; every 「Answered At」 of A is ISO 8601 and equals the DB time. `npm run sim:data`: D0–D7 (D6 now also checks 「Answered At」 = ISO DB time) and A1–A2 pass; D8 fails as before (open Phase 55 finding, 5/162 short). Unit: 65 pass, the 3 known `new-data-model.test.js` failures.
 
+## Phase 60: Introduction Demo History Without Outgoing Edges From 您 (BUG-018, REQ-401.1)
+
+**Status**: ✅ Complete (2026-11-29), not committed or deployed
+
+- [x] **TASK-6001**: Requirements (REQ-401.1, BUG-018); design Phase 60
+- [x] **TASK-6002**: `SurveyIntro.tsx`: replace the demo edge focal → partner with partner → others[0]; text list covers all four [REQ-401.1]
+- [x] **TASK-6003**: Local `npm run test:e2e`; check the intro pages in the screenshots — `npm run test:e2e` PASS, PC and phone (`test-results/e2e/20261129_141454/`); 互動紀錄, 提示2, 提示3 screenshots checked
+
+## Phase 61: One Device Across All Invite Links (REQ-313.1, BUG-019)
+
+**Status**: 🚧 In progress
+
+- [x] **TASK-6101**: Requirements (REQ-313.1, REQ-311, EC-14, BUG-019); design Phase 61
+- [x] **TASK-6102**: `utils/participantId.ts`: keep the ID while the fingerprint matches; unit test [BUG-019]
+- [x] **TASK-6103**: `resolvers.js` / `typeDefs.js`: `tookPartElsewhere`, `ALREADY_PARTICIPATED`, `participatedElsewhere`; unit test [REQ-313.1]
+- [x] **TASK-6104**: `graphqlClient.ts` / `App.tsx`: gate on arrival and on refusal [REQ-313.1]
+- [x] **TASK-6105**: E2E EC-14; `npm run test:e2e`
+- [ ] **TASK-6106**: Real Android phone: finish the intro, close the tab, reopen the link (resumes), open another group's link (turned away)
+
+**Implementation notes (2026-11-29)**:
+- `npm run test:e2e` PASS on PC and phone, including EC-14 (`test-results/e2e/20261129_142020/`).
+- Unit: `utils` and the `group-closing` / `questionnaire` backend tests 30/30; the 3 known `new-data-model.test.js` failures remain.
+- Open: TASK-6106 (real phone). Not committed or deployed.
+
+## Phase 62: "Not Finished Yet" Note on the Debrief Card (REQ-408.10)
+
+**Status**: ✅ Complete (2026-11-29), not committed or deployed
+
+- [x] **TASK-6201**: Requirements (REQ-408.10); design Phase 62
+- [x] **TASK-6202**: `SurveyOutro.tsx`: replace the payment footnote with the two-step note [REQ-408.10]
+- [x] **TASK-6203**: Build; check the debrief screenshot, PC and phone — `npm run test:e2e` PASS (`test-results/e2e/20261129_142511/`); `22-debrief.png` checked on both
+
+## Phase 63: Dark Text for 「不給予」 on the Decision Line (BUG-020, REQ-409.6)
+
+**Status**: ✅ Complete (2026-11-29), not committed or deployed
+
+- [x] **TASK-6301**: Requirements (REQ-409.6, BUG-020); design Phase 63
+- [x] **TASK-6302**: `NetworkGraph.tsx`: dark text on the decision label when it reads 「不給予」 [REQ-409.6]
+- [x] **TASK-6303**: `npm run test:e2e:pc` PASS (`test-results/e2e/20261129_142329/`); scenario 2 screenshot (30%) shows dark 「不給予」. 提示3 uses the same component
+
+## Phase 64: Delete-Session Buttons (REQ-304.1, BUG-006)
+
+**Status**: ✅ Complete (2026-11-29), not committed or deployed
+
+- [x] **TASK-6401**: Requirements (REQ-304.1, BUG-006); design Phase 64
+- [x] **TASK-6402**: `GroupsTable.tsx` / `GroupDetailView.tsx`: delete buttons sharing `confirmDeleteGroup` [REQ-304.1]
+- [x] **TASK-6403**: `resolvers.js`: `requireAdmin` on `deleteSessionGroup` [BUG-006]
+- [x] **TASK-6404**: Build, unit tests; check both buttons in the browser against a local database
+
+**Implementation notes (2026-11-29)**:
+- `vite build` passes. Unit: 70 pass, the 3 known `new-data-model.test.js` failures.
+- Browser check (Chrome, in-memory database): without login the API answers `Unauthorized`; cancel keeps the group; delete works from the list and from the session page; the group's scenarios are removed. The full e2e was not rerun.
+
+
+## Phase 65: E2E Covers Deleting a Session (EC-15, REQ-304.1)
+
+**Status**: ✅ Complete (2026-11-29), not committed or deployed
+
+- [x] **TASK-6501**: Requirements (EC-15, NFR-8.1); design Phase 65
+- [x] **TASK-6502**: `full-flow.mjs`: EC-15 in the catalogue and roadmap, step `deleteSession`; update the「EC-1…」 text in both e2e scripts
+- [x] **TASK-6503**: `npm run test:e2e`; check the EC-15 screenshots
+
+**Verification (2026-11-29)**:
+- `npm run test:e2e` PASS — PC 168/168, phone 168/168, EC-1…EC-15 pass (`test-results/e2e/20261129_151751/`); delete screenshots checked.
+- With `requireAdmin` temporarily removed from `deleteSessionGroup`, the PC run fails on the EC-15 refusal checks; the line was restored.
+
+## Phase 66: Group Progress (BUG-021, REQ-302, REQ-309)
+
+**Status**: ✅ Complete (2026-11-29), not committed or deployed
+
+- [x] **TASK-6601**: Requirements (REQ-302, BUG-021); design Phase 66
+- [x] **TASK-6602**: Test in `group-closing.test.js`: 0 → 50 → 100
+- [x] **TASK-6603**: `resolvers.js` field resolver; remove the placeholder virtual; `GroupsTable.tsx` rounds down
+- [x] **TASK-6604**: Unit tests, `npm run test:e2e`; check the list screenshot
+
+**Verification (2026-11-29)**:
+- The new test failed before the fix and passes after. Unit: 71 pass, the 3 known `new-data-model.test.js` failures.
+- `npm run test:e2e` PASS on PC and phone (`test-results/e2e/20261129_152625/`). List screenshot: full group 100%, main group 66% (12/18), untouched group 0%.

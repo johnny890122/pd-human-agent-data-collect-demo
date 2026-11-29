@@ -58,8 +58,18 @@ async function participant(groupId, participantId, { finish = true, answer = tru
 }
 
 const status = async (groupId) => (await SessionGroupModel.findById(groupId).lean()).status;
+const progress = async (groupId) => resolvers.SessionGroup.completionPercentage(await resolvers.Query.sessionGroup(null, { id: groupId }));
 
 describe('Mixed group closes when every scenario reached its target (REQ-309, REQ-405.1)', () => {
+  it('progress is the share of scenarios that reached their target (REQ-309, BUG-021)', async () => {
+    const groupId = await makeGroup();
+    expect(await progress(groupId)).toBe(0);
+    await ScenarioModel.updateOne({ _id: `${groupId}-s0` }, { $set: { responseCount: 1 } });
+    expect(await progress(groupId)).toBe(50);
+    await participant(groupId, 'p1');
+    expect(await progress(groupId)).toBe(100);
+  });
+
   it('stays active until the last scenario reaches its target, then completes', async () => {
     const groupId = await makeGroup();
     expect(await status(groupId)).toBe('active');
@@ -83,6 +93,29 @@ describe('Mixed group closes when every scenario reached its target (REQ-309, RE
     expect(await status(groupId)).toBe('active');
     await M.invalidateSubmission(null, { submissionId, isInvalid: false });
     expect(await status(groupId)).toBe('completed');
+  });
+});
+
+describe('One device takes part once across all links (REQ-313.1)', () => {
+  const consent = { consentedAt: new Date().toISOString(), version: 'test' };
+  const elsewhere = (groupId, participantId) => resolvers.Query.participatedElsewhere(null, { groupId, participantId });
+
+  it('refuses another group, finished or not, but resumes the original one', async () => {
+    const [first, second] = [await makeGroup(), await makeGroup()];
+    await participant(first, 'p1', { finish: false, answer: false });
+    expect(await elsewhere(second, 'p1')).toBe(true);
+    await expect(M.startMixedSession(null, { groupId: second, participantId: 'p1' }, ctx)).rejects.toThrow(/ALREADY_PARTICIPATED/);
+    expect(await SessionModel.countDocuments({ groupId: second })).toBe(0);
+    expect(await elsewhere(first, 'p1')).toBe(false);
+    await expect(participant(first, 'p1', { finish: false, answer: false })).resolves.toBeTruthy();
+    expect(await elsewhere(second, 'p2')).toBe(false);
+  });
+
+  it('refuses a single-session link in startSurvey', async () => {
+    await participant(await makeGroup(), 'p1');
+    const single = await SessionModel.create({ scenarioIds: ['x'], focalNode: 'KMT1', opponentNode: 'DPP4', sampleSize: 5 });
+    await expect(M.startSurvey(null, { sessionId: single._id, participantId: 'p1', consent }, ctx)).rejects.toThrow(/ALREADY_PARTICIPATED/);
+    await expect(M.startSurvey(null, { sessionId: single._id, participantId: 'p2', consent }, ctx)).resolves.toBeTruthy();
   });
 });
 

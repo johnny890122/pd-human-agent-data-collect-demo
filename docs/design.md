@@ -3145,7 +3145,7 @@ Debrief card (outro step 2):
 | 參與費 (only when fee > 0) | 新台幣 100 元 |
 | **合計** | **新台幣 {payoutNtd} 元** |
 
-Footnote: 「報酬將以電子禮券的形式，於實驗結束後盡快寄送到您下一步填寫的 Email。」
+Note under the amount: see Phase 62 (REQ-408.10).
 
 Email step (outro step 3): 「謝謝您的參與！請在以下空格填上您的 Email，我們將於實驗結束後盡快，把新台幣 {payoutNtd} 元的電子禮券寄送到這個 Email。」 When the amount is not available, the sentence omits it: 「…把您的報酬以電子禮券寄送到這個 Email。」
 
@@ -3656,3 +3656,127 @@ Supersedes the Boolean answer of Phase 56. No data migration: the production dat
 - Backend: stored answers are the text; off-list rejected; `SurveyResult.answeredAt` is ISO.
 - E2E: DB and CSV Q1–Q8 equal the clicked option text; every 「Answered At」 cell of A parses as ISO 8601 and equals the DB value. `sim` D2 / D6 compare the same.
 
+## Phase 60 — Introduction demo history without outgoing edges from 您 (BUG-018, REQ-401.1)
+
+All changes are in `components/SurveyIntro.tsx`.
+
+- `networkDemoSetup.activeEdgeIds` (order fixes the demo decision: even index = 不給予, odd = 給予):
+
+  | Index | Edge | Decision |
+  |---|---|---|
+  | 0 | partner → others[0] (replaces focal → partner) | 不給予 |
+  | 1 | partner → focal | 給予 |
+  | 2 | others[0] → others[1] | 不給予 |
+  | 3 | others[1] → others[0] | 給予 |
+
+- No edge starts at the focal node, matching `createMixedGroup`, which drops those edges from the scenario pool. The edge count stays 4, so the 提示2 「reveal all」 gate is unchanged.
+- Text list on 互動紀錄: one row renderer and one name function (您 / 搭檔 / 參與者 n) for two groups — 「與您或搭檔相關的互動」 (an end is 您 or 搭檔) and 「另一對參與者的互動」 (the rest). The old first group could not show an edge leaving the pair.
+- This replaces the list design in 「Survey Introduction - Relationship Structure Display (REQ-405.1)」 above.
+
+
+## Phase 61 — One device across all invite links (REQ-313.1, BUG-019)
+
+### Participant ID (`utils/participantId.ts`)
+
+`generateFingerprint()` returns `{ hash, unique }`, or `null` for Do Not Track / library failure. `hash` is `fp-<visitorId>` with nothing random in it; `unique` is confidence ≥ 0.5.
+
+| Stored ID | Fingerprint | Result |
+|---|---|---|
+| yes | `null` | stored ID |
+| yes | `hash` = stored `pd_fingerprint_v1` | stored ID |
+| no, or `hash` differs | unique | `hash` |
+| no, or `hash` differs | not unique | `fp-<8 chars of visitorId>-<8 random>` |
+| no | `null` | `dnt-…` / `fallback-…` |
+
+The ID is in `pd_participant_id`, the bare `hash` in `pd_fingerprint_v1`. `localStorage` is per origin, so every invite link reads the same values. A phone ID created before this change is replaced once.
+
+### Backend (`backend/graphql/resolvers.js`)
+
+One helper, used by all three entry points:
+
+`tookPartElsewhere(participantId, sessionId = null)` = a `Submission` has this `participantId`, or a `Session` other than `sessionId` has it in `metadata.participantId`. False for an empty `participantId`.
+
+| Entry point | Order | On true |
+|---|---|---|
+| `startMixedSession` | resume in this group → **check** → `GROUP_FULL` → create | `ALREADY_PARTICIPATED` |
+| `startSurvey` | full check → resume `(sessionId, participantId)` → **check** → consent → create | `ALREADY_PARTICIPATED` |
+| query `participatedElsewhere(groupId, participantId): Boolean!` | false if the device has a session in `groupId`, else the helper | returns `true` |
+
+The query returns only a Boolean. Two links started at the same instant can both pass (no unique index; the same-group check has the same window).
+
+### Client (`App.tsx`)
+
+- Arrival on a Mixed link with no session in that group: `participatedElsewhere` true → `entryGate = 'full'` → the existing 「無法參與實驗」 screen (its text already says 「或者是您先前已經參與過本次實驗」).
+- `ALREADY_PARTICIPATED` from either mutation (start button, or the eager `startSurvey` on a single-session link) → same gate.
+
+### Tests
+
+- Unit: cross-link refusal (`group-closing.test.js`); ID stability for low, high and missing fingerprints (`utils/__tests__/participantId.test.ts`).
+- E2E EC-14: participant C opens a second, active group's invite link.
+
+## Phase 62 — "Not finished yet" note on the debrief card (REQ-408.10)
+
+`SurveyOutro.tsx`, step 2, bottom of the 「您的獎勵」 card, above 「繼續」. Replaces the one-line `text-xs` payment footnote with `text-sm`:
+
+```text
+實驗尚未結束！請完成以下兩個步驟：        ← bold
+ 1. 點選「繼續」，填寫一份簡短問卷
+ 2. 填寫您的 Email 並送出
+報酬將以{PAYMENT_METHOD_TEXT}的形式，於{PAYMENT_TIMELINE_TEXT}寄送到您填寫的 Email。
+```
+
+Text and markup only; no state, data or API change.
+
+## Phase 63 — Dark text for 「不給予」 on the decision line (BUG-020, REQ-409.6)
+
+`NetworkGraph.tsx`, decision-edge bubble label (used by 提示3 and the scenario pages):
+
+| State | Text fill |
+|---|---|
+| `hasInteracted` and value < 50 (不給予) | `#374151`, same as the history labels |
+| 給予, 中立, 未決策 | white |
+
+The bubble fill, opacity and arrows are unchanged.
+
+## Phase 64 — Delete-session buttons (REQ-304.1, BUG-006)
+
+| Place | Control | After success |
+|---|---|---|
+| `GroupsTable.tsx`, Actions column |「Delete」next to「View」, red text, disabled while deleting | row removed |
+| `GroupDetailView.tsx`, right of「Back」|「Delete Session」, red outline, disabled while deleting | navigate to `/admin/view/batch` |
+
+Both call `confirmDeleteGroup(groupId, name)` (exported by `GroupsTable.tsx`): `window.confirm` → `deleteSessionGroup` → toast; returns `true` only when the group was removed.
+
+API: `deleteSessionGroup(groupId: ID!): Boolean!` is unchanged except that the resolver first calls `requireAdmin(context)`. The client already sends `Authorization: Bearer <token>`.
+
+## Phase 65 — E2E: deleting a session (EC-15, REQ-304.1, NFR-8.1)
+
+`scripts/e2e/full-flow.mjs`, step `deleteSession` — runs last, on the logged-in desktop admin page; roadmap stage「Removing a session」. Needs `participantA` (the participant cookie for API participants).
+
+Setup through the API: two throwaway groups to delete (`E2E delete from list`, `E2E delete from page`), each filled by one `apiParticipant`, and one `E2E delete survivor` that stays.
+
+| # | Action | Checks |
+|---|---|---|
+| 1 | `deleteSessionGroup` with no login, the participant cookie only, and a token signed with another secret | each `Unauthorized`; data intact |
+| 2 | The filled device starts in the survivor group | `ALREADY_PARTICIPATED` |
+| 3 | For each button: set `localStorage.token` to an invalid value, click, accept | 「Failed to delete」 toast; data intact; restore the token |
+| 4 | Click, dismiss the `window.confirm` | message names the group and says it cannot be undone; data intact; page unchanged |
+| 5 | Click, accept | 「Group deleted」; list: row gone / page: URL `/admin/view/batch`; group, sessions, submissions, scenarios count 0; survivor group and its scenarios intact |
+| 6 | The same device starts in the survivor group | accepted |
+
+The groups are created and deleted by the step itself, so remote runs lose no other data.
+
+## Phase 66 — Group progress (BUG-021, REQ-302, REQ-309)
+
+`resolvers.SessionGroup.completionPercentage(group)` — a GraphQL field resolver, so the count runs only when the field is asked for:
+
+| Group | Value |
+|---|---|
+| no `config.targetSizePerScenario`, or `totalScenarios` = 0 | 0 |
+| otherwise | `countDocuments(Scenario: groupId, responseCount ≥ target) × 100 / totalScenarios` |
+
+The placeholder virtual in `SessionGroup.js` and the value copied in `toGroupGraph` are removed. `GroupsTable.tsx` rounds down.
+
+`responseCount` counts stored answers, including those of participants still in progress, and invalidation decrements it — the same basis as the group status (`refreshGroupStatus`).
+
+ponytail: one count query per listed group; one aggregation over all groups if the list gets slow.

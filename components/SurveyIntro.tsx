@@ -63,7 +63,8 @@ const SurveyIntro: React.FC<SurveyIntroProps> = ({ setup, currentStep = 0, onNav
       focalNode: safeFocalNode as string,
       opponentNode: safeOpponentNode as string,
       activeEdgeIds: [
-        `${safeFocalNode}-${safeOpponentNode}`,
+        // No edge starts at the focal node: the participant has not played yet (REQ-401.1)
+        `${safeOpponentNode}-${others[0]}`,
         `${safeOpponentNode}-${safeFocalNode}`,
 
         `${others[0]}-${others[1]}`,
@@ -268,99 +269,34 @@ const SurveyIntro: React.FC<SurveyIntroProps> = ({ setup, currentStep = 0, onNav
 
                 <div className="w-full max-w-lg md:max-w-sm flex-1">
                   <div className="grid grid-cols-1 gap-4 text-sm md:max-h-[480px] overflow-y-auto pr-2 custom-scrollbar">
-                    {/* Group 1: Your pair (You and Opponent) */}
-                    <div className="space-y-2">
-                      <p className="text-sm font-bold text-red-600 tracking-wider px-2">您這對的互動</p>
-                      {networkDemoSetup.activeEdgeIds
-                        .filter(edgeId => {
-                          const [source, target] = edgeId.split('-');
-                          return (source === setup.focalNode || target === setup.focalNode) ||
-                                 (source === setup.opponentNode || target === setup.opponentNode);
-                        })
-                        .map(edgeId => {
-                          const [source, target] = edgeId.split('-');
-                          const isGive = networkDemoScenario.edgeStates[edgeId] === 'give';
-                          const isYou = source === setup.focalNode;
-                          
-                          const getName = (id: string) => {
-                            if (id === setup.focalNode) return "您";
-                            if (id === setup.opponentNode) return "搭檔";
-                            return "";
-                          };
-                          
-                          const sourceName = getName(source);
-                          const targetName = getName(target);
-                          
-                          // Only render if both are in your pair
-                          if (!sourceName || !targetName) return null;
-                          
-                          return (
-                            <div key={edgeId} className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-gray-200 shadow-sm">
-                              <div className="flex items-center gap-2">
-                                <div className="flex items-center gap-1">
-                                  <MiniAvatar agent={AGENTS[source as AgentId]} size={24} />
-                                  <span className={`font-bold ${isYou ? 'text-indigo-600' : 'text-gray-700'}`}>{sourceName}</span>
-                                </div>
-                                <span className="text-gray-300">➜</span>
-                                <div className="flex items-center gap-1">
-                                  <MiniAvatar agent={AGENTS[target as AgentId]} size={24} />
-                                  <span className="text-gray-600">{targetName}</span>
-                                </div>
-                              </div>
-                              <span className={`text-sm font-black px-2 py-1 rounded tracking-wider ${isGive ? 'bg-neutral-700 text-white' : 'bg-gray-300 text-gray-700'}`}>
-                                {isGive ? '給予' : '不給予'}
-                              </span>
-                            </div>
-                          );
-                        })}
-                    </div>
-                    
-                    {/* Group 2: Other pair */}
-                    <div className="space-y-2">
-                      <p className="text-sm font-bold text-red-500 tracking-wider px-2">另一對參與者的互動</p>
-                      {(() => {
-                        // Find the other two participants (not focalNode or opponentNode)
-                        const allParticipants = ['KMT1', 'KMT2', 'DPP3', 'DPP4'];
-                        const otherParticipants = allParticipants.filter(
-                          id => id !== setup.focalNode && id !== setup.opponentNode
-                        );
-                        
-                        // Create simple numbering for the other pair: 參與者 1, 參與者 2
-                        const participantNumbers: Record<string, number> = {};
-                        otherParticipants.forEach((id, index) => {
-                          participantNumbers[id] = index + 1;
-                        });
-                        
-                        return networkDemoSetup.activeEdgeIds
-                          .filter(edgeId => {
-                            const [source, target] = edgeId.split('-');
-                            return otherParticipants.includes(source) && otherParticipants.includes(target);
-                          })
-                          .map(edgeId => {
-                            const [source, target] = edgeId.split('-');
+                    {(() => {
+                      const { focalNode, opponentNode, activeEdgeIds } = networkDemoSetup;
+                      const others = AGENT_IDS.filter(id => id !== focalNode && id !== opponentNode);
+                      const getName = (id: string) =>
+                        id === focalNode ? '您' : id === opponentNode ? '搭檔' : `參與者 ${others.indexOf(id as AgentId) + 1}`;
+                      const isOtherPair = (edgeId: string) =>
+                        edgeId.split('-').every(id => others.includes(id as AgentId));
+
+                      return [
+                        { title: '與您或搭檔相關的互動', titleColor: 'text-red-600', edges: activeEdgeIds.filter(e => !isOtherPair(e)) },
+                        { title: '另一對參與者的互動', titleColor: 'text-red-500', edges: activeEdgeIds.filter(isOtherPair) },
+                      ].map(group => (
+                        <div key={group.title} className="space-y-2">
+                          <p className={`text-sm font-bold ${group.titleColor} tracking-wider px-2`}>{group.title}</p>
+                          {group.edges.map(edgeId => {
+                            const [source, target] = edgeId.split('-') as AgentId[];
                             const isGive = networkDemoScenario.edgeStates[edgeId] === 'give';
-                            const sourceAgent = AGENTS[source as AgentId];
-                            const targetAgent = AGENTS[target as AgentId];
-                            
-                            // Simple labeling: 參與者 1, 參與者 2
-                            const getLabel = (id: string) => {
-                              return `參與者 ${participantNumbers[id]}`;
-                            };
-                            
-                            const sourceName = getLabel(source);
-                            const targetName = getLabel(target);
-                            
                             return (
                               <div key={edgeId} className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-gray-200 shadow-sm">
                                 <div className="flex items-center gap-2">
                                   <div className="flex items-center gap-1">
-                                    <MiniAvatar agent={sourceAgent} size={24} />
-                                    <span className="font-bold text-gray-700">{sourceName}</span>
+                                    <MiniAvatar agent={AGENTS[source]} size={24} />
+                                    <span className="font-bold text-gray-700">{getName(source)}</span>
                                   </div>
                                   <span className="text-gray-300">➜</span>
                                   <div className="flex items-center gap-1">
-                                    <MiniAvatar agent={targetAgent} size={24} />
-                                    <span className="text-gray-600">{targetName}</span>
+                                    <MiniAvatar agent={AGENTS[target]} size={24} />
+                                    <span className="text-gray-600">{getName(target)}</span>
                                   </div>
                                 </div>
                                 <span className={`text-sm font-black px-2 py-1 rounded tracking-wider ${isGive ? 'bg-neutral-700 text-white' : 'bg-gray-300 text-gray-700'}`}>
@@ -368,9 +304,10 @@ const SurveyIntro: React.FC<SurveyIntroProps> = ({ setup, currentStep = 0, onNav
                                 </span>
                               </div>
                             );
-                          });
-                      })()}
-                    </div>
+                          })}
+                        </div>
+                      ));
+                    })()}
                   </div>
                 </div>
               </div>

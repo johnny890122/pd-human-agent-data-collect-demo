@@ -21,6 +21,7 @@ const participantCells = (s: Submission) => [
   s.userAgent || '',
 ];
 import ConfirmationModal from './ConfirmationModal';
+import { confirmDeleteGroup } from './GroupsTable';
 
 // CSV helpers shared by the research export and the payment ledger
 const escapeCSV = (value: any): string => {
@@ -126,12 +127,20 @@ const GroupDetailView: React.FC = () => {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loadingSubmissions, setLoadingSubmissions] = useState<boolean>(false);
   const [showInvalid, setShowInvalid] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [invalidatingId, setInvalidatingId] = useState<string | null>(null);
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState>({
     isOpen: false,
     submissionId: null,
     action: 'invalidate'
   });
+
+  const handleDeleteGroup = async () => {
+    if (!group) return;
+    setDeleting(true);
+    if (await confirmDeleteGroup(group._id, group.name)) navigate('/admin/view/batch');
+    else setDeleting(false);
+  };
 
   const openConfirmModal = (submissionId: string, action: 'invalidate' | 'restore') => {
     setConfirmModal({ isOpen: true, submissionId, action });
@@ -541,16 +550,25 @@ const GroupDetailView: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="max-w-7xl mx-auto px-4 py-6">
-        {/* Back Button */}
-        <button
-          onClick={() => navigate('/admin/view/batch')}
-          className="mb-4 flex items-center gap-2 text-purple-600 hover:text-purple-800 font-semibold"
-        >
-          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-          </svg>
-          Back
-        </button>
+        {/* Back / Delete */}
+        <div className="mb-4 flex items-center justify-between">
+          <button
+            onClick={() => navigate('/admin/view/batch')}
+            className="flex items-center gap-2 text-purple-600 hover:text-purple-800 font-semibold"
+          >
+            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+            </svg>
+            Back
+          </button>
+          <button
+            onClick={handleDeleteGroup}
+            disabled={deleting}
+            className="px-3 py-1.5 text-sm font-semibold text-red-600 border border-red-200 bg-white rounded-lg hover:bg-red-50 disabled:opacity-50"
+          >
+            Delete Session
+          </button>
+        </div>
 
         {/* Group Info Card */}
         <div className="p-5 bg-gradient-to-br from-purple-50 to-indigo-100 rounded-xl border border-purple-100 shadow-inner">

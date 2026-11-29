@@ -2,7 +2,7 @@
 // Admin launches a Mixed Mode group → participant A completes the survey from the invite link →
 // participant B stops halfway → admin exports the payment ledger. Proves that the amount shown
 // on the debrief = Submission.payoutNtd = the ledger's Total Payout. Then runs the edge cases
-// EC-1…EC-13 (leave and return, attend twice, another device, full group, guards, …).
+// EC-1…EC-15 (leave and return, attend twice, another device, full group, guards, delete, …).
 // Usage: npm run test:e2e   (builds dist/ first)
 // Output: test-results/e2e/<timestamp>/ — shots/, report.html, report.pdf, payments*.csv, server.log
 import { spawn, execFileSync } from 'node:child_process';
@@ -93,6 +93,8 @@ const EDGE_CASES = [
   ['EC-11', 'Invite link to an unknown group', '「找不到此實驗」 on arrival, no 開始實驗, no session (REQ-405.2)'],
   ['EC-12', 'Direct API misuse', 'Out-of-range answer, no or forged Turnstile cookie, no admin login, editing or re-completing a completed submission, completing without the questionnaire, starting without consent all rejected (REQ-402, REQ-100, REQ-102.1, REQ-408.8, REQ-402.4, REQ-416, REQ-417)'],
   ['EC-13', 'No participant completed yet', 'Export Payments disabled (REQ-408.7)'],
+  ['EC-14', 'Same device, another group\'s invite link', `「${FULL_MSG}」 on arrival; nothing created; API start refused (REQ-313.1)`],
+  ['EC-15', 'Admin deletes a session (list and session page)', 'Refused without a valid admin login; Cancel changes nothing; on confirm the session and all its data are gone, others stay, the device can take part again (REQ-304.1)'],
 ];
 
 // The report's roadmap (NFR-8.2): journey stage → happy-path step → edge cases
@@ -102,9 +104,10 @@ const ROADMAP = [
   ['Intro, quiz, Turnstile', 'participantA', ['EC-1', 'EC-3']],
   ['Scenarios', 'participantA', ['EC-4', 'EC-5', 'EC-6']],
   ['Outro: debrief, questionnaire, email', 'participantA', ['EC-2']],
-  ['Coming back later', null, ['EC-7', 'EC-8']],
+  ['Coming back later', null, ['EC-7', 'EC-8', 'EC-14']],
   ['Payment ledger', 'ledger', ['EC-13']],
   ['Behind the UI (direct API)', null, ['EC-12']],
+  ['Removing a session', null, ['EC-15']],
 ];
 {
   const placed = ROADMAP.flatMap(([, , ids]) => ids);
@@ -916,6 +919,18 @@ async function journey() {
     await deviceE.close();
   }, { needs: ['admin'] });
 
+  await step('otherLink', '9b. C opens another group\'s invite link (EC-14)', async () => {
+    ec('EC-14');
+    const { createMixedGroup: g } = await gql(
+      'mutation($i: GroupConfigInput!, $n: String!) { createMixedGroup(input: $i, name: $n) { groupId } }',
+      { i: { maxK: 1, scenariosPerSession: STUDY.expectedScenarios, targetSizePerScenario: 1, focalNode: 'KMT1', opponentNode: 'DPP4', sampleSize: 1 }, n: 'E2E second link' },
+      { token: run.adminToken });
+    await expectTurnedAway(deviceC, `${BASE_URL}/survey/welcome?groupId=${g.groupId}&mode=mixed`, 'other-link', 'C on another group\'s link');
+    const apiStart = await gqlRaw('mutation($g: ID!, $p: String) { startMixedSession(groupId: $g, participantId: $p) { sessionId } }', { g: g.groupId, p: run.participantIdC }, PARTICIPANT);
+    check('startMixedSession refused (ALREADY_PARTICIPATED)', true, /ALREADY_PARTICIPATED/.test(apiStart.error ?? ''));
+    check('No session created in the second group', 0, (await sessionsOf(g.groupId)).length);
+  }, { needs: ['participantC'] });
+
   await step('entryPoints', '10. Non-Chrome browser and an unknown invite link (EC-10, EC-11)', async () => {
     ec('EC-10');
     const firefox = await newContext(DEVICES.firefox);
@@ -975,6 +990,94 @@ async function journey() {
     if (ns) {
       const noConsent = await gqlRaw('mutation($s: ID!, $p: String) { startSurvey(sessionId: $s, participantId: $p) { _id } }', { s: ns.sessionId, p: pid }, PARTICIPANT);
       check('Starting a submission without consent rejected (REQ-417)', true, /CONSENT_REQUIRED/.test(noConsent.error ?? ''));
+    }
+  }, { needs: ['participantA'] });
+
+  await step('deleteSession', '12. Admin deletes a session from the list and from its page (EC-15)', async () => {
+    ec('EC-15');
+    const createGroup = async (name) => (await gql(
+      'mutation($i: GroupConfigInput!, $n: String!) { createMixedGroup(input: $i, name: $n) { groupId } }',
+      { i: { maxK: 1, scenariosPerSession: STUDY.scenariosPerSession, targetSizePerScenario: 1, focalNode: 'KMT1', opponentNode: 'DPP4', sampleSize: 1 }, n: name },
+      { token: run.adminToken })).createMixedGroup.groupId;
+    // Counted through the ids read before deleting: submissions carry no groupId
+    const snapshot = async (groupId) => {
+      const ids = (await sessionsOf(groupId)).map((s) => s._id);
+      return async () => [
+        await col(SessionGroupModel).countDocuments({ _id: groupId }),
+        await col(SessionModel).countDocuments({ groupId }),
+        await col(SubmissionModel).countDocuments({ sessionId: { $in: ids } }),
+        await col(ScenarioModel).countDocuments({ groupId }),
+      ].join('/');
+    };
+    const survivor = await createGroup('E2E delete survivor');
+    await apiParticipant(survivor, 'e2e-delete-survivor', { code: 'DEL-keep', email: 'del-keep@example.com' });
+    const survivorData = async () => (await snapshot(survivor))();
+    const start = (participantId) => gqlRaw('mutation($g: ID!, $p: String) { startMixedSession(groupId: $g, participantId: $p) { sessionId } }',
+      { g: survivor, p: participantId }, PARTICIPANT);
+
+    const targets = [];
+    for (const [key, where, name] of [['list', 'List', 'E2E delete from list'], ['page', 'Session page', 'E2E delete from page']]) {
+      const groupId = await createGroup(name);
+      const participantId = `e2e-delete-${key}`;
+      await apiParticipant(groupId, participantId, { code: `DEL-${key}`, email: `del-${key}@example.com` });
+      const data = await snapshot(groupId);
+      targets.push({ key, where, name, groupId, participantId, data, before: await data() });
+    }
+
+    const [first] = targets;
+    for (const [who, auth] of [['no login', {}], ['a participant cookie only', PARTICIPANT], ['a forged admin token', { token: jwt.sign({ role: 'admin' }, 'not-the-server-secret') }]]) {
+      const refused = await gqlRaw('mutation($g: ID!) { deleteSessionGroup(groupId: $g) }', { g: first.groupId }, auth);
+      check(`API delete with ${who} refused`, 'Unauthorized', refused.error);
+    }
+    check('Data intact after the refused API calls (group/sessions/submissions/scenarios)', first.before, await first.data());
+
+    const page = adminPage;
+    run.activePage = page;
+    const toasted = (text) => page.getByText(text).first().waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    for (const t of targets) {
+      const url = `${BASE_URL}/admin/view/batch${t.key === 'page' ? `/${t.groupId}` : ''}`;
+      await page.goto(url);
+      await settle(page);
+      const row = page.locator('tr', { hasText: t.name });
+      const trigger = t.key === 'list' ? row.getByRole('button', { name: 'Delete', exact: true }) : button(page, 'Delete Session');
+      /** Click the delete button and answer its window.confirm; returns the dialog text. */
+      const press = async (accept) => {
+        let message = '';
+        page.once('dialog', (dialog) => { message = dialog.message(); return accept ? dialog.accept() : dialog.dismiss(); });
+        await click(trigger);
+        await page.waitForTimeout(700);
+        return message;
+      };
+      check(`${t.where}: filled session ready to delete (group/sessions/submissions/scenarios)`, true, /^1\/1\/1\/[1-9]\d*$/.test(t.before));
+      check(`${t.where}: the device is refused elsewhere before deleting (REQ-313.1)`, true, /ALREADY_PARTICIPATED/.test((await start(t.participantId)).error ?? ''));
+
+      await page.evaluate(() => localStorage.setItem('token', 'invalid-token'));
+      await press(true);
+      check(`${t.where}: invalid login shows 「Failed to delete」`, true, await toasted('Failed to delete'));
+      check(`${t.where}: invalid login changes nothing`, t.before, await t.data());
+      await shot(page, `delete-${t.key}-refused`, `${t.where}: delete with an invalid admin token — error toast, nothing deleted`);
+      await page.evaluate((token) => localStorage.setItem('token', token), run.adminToken);
+      await page.goto(url);
+      await settle(page);
+
+      const message = await press(false);
+      check(`${t.where}: confirmation names the session and warns it cannot be undone`, true, message.includes(t.name) && message.includes('cannot be undone'));
+      check(`${t.where}: Cancel changes nothing`, t.before, await t.data());
+      check(`${t.where}: Cancel stays on the page`, url, page.url());
+      await shot(page, `delete-${t.key}-before`, `${t.where}: the delete button (after Cancel, nothing changed)`);
+
+      const others = await survivorData();
+      await press(true);
+      check(`${t.where}: 「Group deleted」 shown`, true, await toasted('Group deleted'));
+      if (t.key === 'page') await page.waitForURL(`${BASE_URL}/admin/view/batch`);
+      await settle(page);
+      check(`${t.where}: ends on the session list`, '/admin/view/batch', pathOf(page));
+      check(`${t.where}: the session left the list`, 0, await row.count());
+      check(`${t.where}: the other session is still listed`, 1, await page.locator('tr', { hasText: 'E2E delete survivor' }).count());
+      check(`${t.where}: group, sessions, submissions and scenarios removed`, '0/0/0/0', await t.data());
+      check(`${t.where}: the other session's data untouched`, others, await survivorData());
+      await shot(page, `delete-${t.key}-after`, `${t.where}: after confirming — success toast, the session is gone`);
+      check(`${t.where}: the device can take part again (REQ-313.1)`, null, (await start(t.participantId)).error);
     }
   }, { needs: ['participantA'] });
 

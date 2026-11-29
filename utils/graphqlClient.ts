@@ -118,6 +118,16 @@ export async function findUserSession(groupId: string, participantId: string): P
   return data.findUserSession;
 }
 
+export async function participatedElsewhere(groupId: string, participantId: string): Promise<boolean> {
+  const query = `
+    query ParticipatedElsewhere($groupId: ID!, $participantId: String!) {
+      participatedElsewhere(groupId: $groupId, participantId: $participantId)
+    }
+  `;
+  const data = await runGraphQL<{ participatedElsewhere: boolean }>(query, { groupId, participantId });
+  return data.participatedElsewhere;
+}
+
 export async function fetchSessionsByGroup(groupId: string): Promise<Session[]> {
   const query = `
     query SessionsByGroup($groupId: ID!) {

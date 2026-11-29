@@ -48,23 +48,6 @@ sessionGroupSchema.virtual('mode').get(function() {
   return 'manual';  // 或 null for standalone sessions
 });
 
-// 虛擬欄位：完成百分比（依 mode 而定）
-sessionGroupSchema.virtual('completionPercentage').get(function() {
-  const mode = this.mode;
-  
-  if (mode === 'mixed') {
-    // Mixed mode: 基於 scenario-level 完成度
-    // 需要從 Scenario collection 查詢，這裡只提供 session-level 的估算
-    if (this.totalScenarios === 0) return 0;
-    // 實際計算需要在 resolver 中進行
-    return 0; // placeholder
-  } else {
-    // Manual mode: 基於 session-level 完成度
-    if (this.totalSessions === 0) return 0;
-    return (this.completedSessions / this.totalSessions) * 100;
-  }
-});
-
 // 實例方法：更新完成數量（Manual mode）
 sessionGroupSchema.methods.updateCompletedCount = async function() {
   const SessionModel = mongoose.model('Session');

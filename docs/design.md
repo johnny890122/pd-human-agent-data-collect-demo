@@ -3759,7 +3759,7 @@ Setup through the API: two throwaway groups to delete (`E2E delete from list`, `
 |---|---|---|
 | 1 | `deleteSessionGroup` with no login, the participant cookie only, and a token signed with another secret | each `Unauthorized`; data intact |
 | 2 | The filled device starts in the survivor group | `ALREADY_PARTICIPATED` |
-| 3 | For each button: set `localStorage.token` to an invalid value, click, accept | 「Failed to delete」 toast; data intact; restore the token |
+| 3 | For each button: set `localStorage.token` to an invalid value, click, accept | URL `/login`, stored token removed (REQ-101.1); data intact; restore the token |
 | 4 | Click, dismiss the `window.confirm` | message names the group and says it cannot be undone; data intact; page unchanged |
 | 5 | Click, accept | 「Group deleted」; list: row gone / page: URL `/admin/view/batch`; group, sessions, submissions, scenarios count 0; survivor group and its scenarios intact |
 | 6 | The same device starts in the survivor group | accepted |
@@ -3780,3 +3780,16 @@ The placeholder virtual in `SessionGroup.js` and the value copied in `toGroupGra
 `responseCount` counts stored answers, including those of participants still in progress, and invalidation decrements it — the same basis as the group status (`refreshGroupStatus`).
 
 ponytail: one count query per listed group; one aggregation over all groups if the list gets slow.
+
+## Phase 67 — Expired admin login (BUG-022, REQ-101.1)
+
+`runGraphQL` (`utils/graphqlClient.ts`), the one path of every admin request:
+
+| Request | First GraphQL error | Action |
+|---|---|---|
+| sent with `Authorization` | `Unauthorized` | `localStorage.removeItem('token')`, `window.location.assign('/login')`; the error is still thrown |
+| anything else | any | unchanged (error thrown) |
+
+The full page load stops the 5-second submission polling. After login the admin lands on `/admin/setup`.
+
+ponytail: detected on the first guarded request, not when the page opens; check the token's `exp` in `ProtectedRoute` if that is too late.

@@ -32,6 +32,11 @@ async function runGraphQL<TData>(query: string, variables?: Record<string, unkno
 
   const json = (await response.json()) as GraphQLResponse<TData>;
   if (json.errors?.length) {
+    // REQ-101.1: the admin token expired or is invalid; ProtectedRoute only checks that one exists
+    if (headers['Authorization'] && json.errors[0].message === 'Unauthorized') {
+      localStorage.removeItem('token');
+      window.location.assign('/login');
+    }
     throw new Error(json.errors[0].message);
   }
 

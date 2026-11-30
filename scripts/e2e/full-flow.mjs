@@ -1053,9 +1053,10 @@ async function journey() {
 
       await page.evaluate(() => localStorage.setItem('token', 'invalid-token'));
       await press(true);
-      check(`${t.where}: invalid login shows 「Failed to delete」`, true, await toasted('Failed to delete'));
+      check(`${t.where}: invalid login opens the login page (REQ-101.1)`, true, await page.waitForURL(`${BASE_URL}/login`, { timeout: 15_000 }).then(() => true, () => false));
+      check(`${t.where}: the invalid login is removed`, null, await page.evaluate(() => localStorage.getItem('token')));
       check(`${t.where}: invalid login changes nothing`, t.before, await t.data());
-      await shot(page, `delete-${t.key}-refused`, `${t.where}: delete with an invalid admin token — error toast, nothing deleted`);
+      await shot(page, `delete-${t.key}-refused`, `${t.where}: delete with an invalid admin token — login page, nothing deleted`);
       await page.evaluate((token) => localStorage.setItem('token', token), run.adminToken);
       await page.goto(url);
       await settle(page);

@@ -3431,3 +3431,19 @@ saveSession(currentId, submission._id, path);
 **Verification (2026-11-29)**:
 - The new test failed before the fix and passes after. Unit: 71 pass, the 3 known `new-data-model.test.js` failures.
 - `npm run test:e2e` PASS on PC and phone (`test-results/e2e/20261129_152625/`). List screenshot: full group 100%, main group 66% (12/18), untouched group 0%.
+
+## Phase 67: Expired Admin Login (BUG-022, REQ-101.1)
+
+**Status**: ✅ Complete (2026-11-30), not committed or deployed
+
+- [x] **TASK-6701**: Requirements (REQ-101.1, BUG-022); design Phase 67
+- [x] **TASK-6702**: Failing test `utils/__tests__/graphqlClient.test.ts`
+- [x] **TASK-6703**: `graphqlClient.ts`: remove a rejected token, open `/login`
+- [x] **TASK-6704**: `full-flow.mjs` EC-15: expect the login page for an invalid token
+- [x] **TASK-6705**: Unit tests, `npm run test:e2e`
+
+
+**Verification (2026-11-30)**:
+- Prod v46 logs: `submissionsByGroup` answered `Unauthorized`; last successful admin login 11/26 12:50 UTC.
+- The new test failed before the fix and passes after. Unit: 73 pass, the 3 known `new-data-model.test.js` failures.
+- `npm run test:e2e` PASS on PC and phone (`test-results/e2e/20261130_214235/`).

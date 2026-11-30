@@ -39,6 +39,7 @@ This document is the single source of truth for the functional and non-functiona
 | 2026-10-01 | **IRB REVISION** Figure legibility — legend, captions, minimum sizes (REQ-409) | Responds to IRB comment 1「適度調整圖片尺寸及解析度，並補充相對應的說明，以利參與者理解欲傳達的訊息及內容」. A new `GraphLegend` explains every visual encoding of `NetworkGraph`; captions (圖說) are added under the intro figures; the "?" markers, scenario graph and intro interaction list are enlarged; 2× DPR screenshots with a caption index are produced for the IRB packet. |
 | 2026-10-01 | **PROCESS** Before/after screenshot evidence report (NFR-7) | Every participant-facing edit made for the IRB is captured before and after the change from the same seeded fixture (seeded randomness, frozen animations, desktop + phone at 2× DPR) and compiled into a PDF report via `npm run irb:shots` / `npm run irb:report`. |
 | 2026-10-01 | **ISSUES FOUND** Admin auth not enforced in resolvers (BUG-006); group view limited to 100 submissions (BUG-007) | Found during the IRB audit. BUG-007 is fixed by REQ-408.7; BUG-006 is partially addressed by REQ-408.8 (PII queries guarded) — admin mutations remain open. |
+| 2026-11-30 | **BUG FIX** Expired admin login returns to the login page (BUG-022, REQ-101.1) | An admin whose 24-hour login had expired still saw the admin pages, but「Delete」only showed「Failed to delete」and submissions stayed empty. The console now clears the login and opens the login page. |
 | 2026-11-29 | **BUG FIX** Progress column always 0% (BUG-021, REQ-302, REQ-309) | 「View Sessions」shows the share of scenarios that reached their target. |
 | 2026-11-29 | **PROCESS** E2E covers deleting a session (EC-15, NFR-8.1) | The e2e run deletes throwaway sessions with both buttons and checks the confirmation, Cancel, the failure and success toasts, the cascade, the freed device and the admin-login guard. |
 | 2026-11-29 | **ADMIN CAPABILITY** Delete-session buttons (REQ-304.1, BUG-006) | The session list and the session page get a「Delete」button so testers can remove a test session (and free their device, REQ-313.1). `deleteSessionGroup` now requires the admin login. |
@@ -121,6 +122,7 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 ### REQ-100 — Authentication & Bot Protection
 
 - **REQ-101 — Admin password login.** The system MUST gate every `/admin/*` route behind a password check against `ADMIN_PASSWORD`. Login state is held client-side after a successful `POST /api/admin/login`.
+  - **REQ-101.1 — An expired or invalid admin login returns to the login page.** 📋 **NEW 2026-11-30** (BUG-022) The login lasts 24 hours. When the server answers `Unauthorized` to a request sent with a stored login, the console MUST remove that login and open `/login`. Participant pages are unaffected.
   - *Acceptance:* Submitting an incorrect password returns HTTP 401 with `{ success: false }`. Submitting the correct password returns HTTP 200 with `{ success: true }`. Direct navigation to `/admin/setup` while not authenticated redirects to `/login`.
   
 - **REQ-102 — Cloudflare Turnstile gate.** Participants MUST pass Turnstile before any survey GraphQL mutation that creates or updates a submission. Verification is recorded as the `turnstile_verified` HTTP-only cookie (max age 2 h).
@@ -188,7 +190,7 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
   - *Rationale:* testing needs a way to remove test sessions; it is also how a tester frees their device (REQ-313.1).
   - *Acceptance:*
     - Clicking asks for confirmation, naming the session and warning that all its sessions and submissions are deleted and cannot be restored. Cancel changes nothing.
-    - On success a toast is shown and the session leaves the list; from the session page the admin returns to the list. On failure an error toast is shown and nothing changes.
+    - On success a toast is shown and the session leaves the list; from the session page the admin returns to the list. On failure an error toast is shown and nothing changes; if the failure is a rejected admin login, the login page opens instead (REQ-101.1).
     - The cascade of REQ-304 also removes the group's scenarios.
     - `deleteSessionGroup` requires the admin login (`Unauthorized` otherwise).
     - Available in every environment, production included. Export the data first if it must be kept.
@@ -710,7 +712,7 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
     | EC-12 | Direct API misuse | Probability outside [0, 1] rejected (REQ-402); starting without Turnstile, or with a hand-written `turnstile_verified=true` cookie, rejected (REQ-100, REQ-102.1); participant data without admin login rejected (REQ-408.8); changing an answer of a completed submission, or completing it again, rejected (REQ-402.4, BUG-012); completing without the questionnaire rejected (REQ-416) |
     | EC-13 | No participant has completed yet | Export Payments disabled (REQ-408.7) |
     | EC-14 | Same device opens another group's invite link | 「無法參與實驗」 on arrival; nothing created; API start refused (REQ-313.1) |
-    | EC-15 | Admin deletes a session, from「View Sessions」and from the session page | Delete without a valid admin login refused (`Unauthorized`; the button shows an error toast and nothing changes); Cancel changes nothing; the confirmation names the session; on confirm a success toast, the session leaves the list (the session page returns to it), its sessions, submissions and scenarios are gone, other sessions are untouched, and the device can take part again (REQ-304.1, REQ-313.1) |
+    | EC-15 | Admin deletes a session, from「View Sessions」and from the session page | Delete without a valid admin login refused (`Unauthorized`; the button leads to the login page and nothing changes, REQ-101.1); Cancel changes nothing; the confirmation names the session; on confirm a success toast, the session leaves the list (the session page returns to it), its sessions, submissions and scenarios are gone, other sessions are untouched, and the device can take part again (REQ-304.1, REQ-313.1) |
   - *Roadmap (NFR-8.2, added 2026-11-15):* the report MUST open with a roadmap that shows every test case on the participant journey at a glance: one row per stage (admin setup → invite link → intro → scenarios → outro & debrief → coming back → payment ledger → direct API → removing a session), the happy-path result for that stage, and each edge case as a chip coloured by its result (pass / fail / observed / not run). Each chip links to the step that ran it. A case added to the catalogue but not placed on the roadmap fails the run.
   - *PC + phone (NFR-8.3, added 2026-11-16):* `npm run test:e2e` runs the journey and every edge case twice — on a PC (1440×900) and with every participant on a phone (390×844, touch, mobile Chrome user agent; the admin stays on desktop) — and writes **one** report, `test-results/e2e/<timestamp>/report.html` + `report.pdf`, that compares the two: the roadmap and edge-case table show a PC and a phone result for every case, every check shows both results, and each participant screenshot is shown next to its phone counterpart (admin pages are desktop-only, so they are shown once, PC only). The run passes only if both pass. `npm run test:e2e:pc` / `npm run test:e2e:mobile` run one device on its own.
 
@@ -838,6 +840,11 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 - **Root Cause**: The outro reused the `completeSurvey(demographics)` payload of an earlier demographics form that is no longer shown.
 - **Fix (2026-11-18, REQ-403)**: `Submission.registrationCode` and `Submission.email` replace `demographics`; the GraphQL `Demographics` / `DemographicsInput` types are removed; `completeSurvey(submissionId, registrationCode, email, questionnaire)`.
 
+**BUG-022**: Delete fails after the admin login expires — ✅ **FIXED 2026-11-30** (REQ-101.1)
+- **Symptom**: In production「Delete」showed「Failed to delete」. The server log showed `submissionsByGroup` also being answered `Unauthorized` every 5 seconds.
+- **Root Cause**: The admin token expires after 24 hours, but `ProtectedRoute` only checks that a token is stored, and unguarded queries keep the pages populated. Surfaced when `deleteSessionGroup` became guarded (REQ-304.1).
+- **Fix**: The shared GraphQL client removes a rejected token and opens `/login`.
+
 **BUG-020**: 「不給予」 on the decision line has white text — ✅ **FIXED 2026-11-29** (REQ-409.6)
 - **Symptom**: Below 50, the decision label showed white text on a light gray background; the history labels show dark text.
 - **Root Cause**: The decision label in `NetworkGraph.tsx` set its text color to white for every state.
@@ -880,6 +887,7 @@ The system is implemented as a React/Vite SPA backed by a Node/Express GraphQL A
 | BUG-016 | The bot-check cookie was the plain value `true`; any script could set it and skip Turnstile | 2026-11-19 | ✅ Fixed (REQ-102.1) |
 | BUG-017 | 「Answered At」 exported as epoch milliseconds instead of an ISO date | 2026-11-19 | ✅ Fixed (REQ-362) |
 | BUG-020 | 「不給予」 on the decision line had white text on a light background | 2026-11-29 | ✅ Fixed (REQ-409.6) |
+| BUG-022 | An expired admin login left the console open; delete failed and submissions stayed empty | 2026-11-30 | ✅ Fixed (REQ-101.1) |
 | BUG-007 | Group detail view and research CSV only see the 100 most recent submissions across all sessions | 2026-10-01 | ✅ Fixed (REQ-408.7) |
 
 **BUG-001**: [`NetworkGraph.tsx`](../components/NetworkGraph.tsx) had multiple locations where `activeEdges` could be undefined, causing crashes. Fixed by adding defensive checks: `scenario?.activeEdgeIds || setup?.activeEdgeIds || []`.

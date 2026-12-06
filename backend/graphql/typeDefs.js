@@ -12,6 +12,7 @@ export const typeDefs = `#graphql
     activeEdgeIds: [String!]!
     edgeStates: JSON!
     scenarioIndex: Int!                 # Required: position in design matrix
+    poolIndex: Int                      # REQ-420.23: position in the group's pool, equal across a pair
     groupId: ID
     targetSize: Int!
     responseCount: Int!
@@ -43,6 +44,8 @@ export const typeDefs = `#graphql
   type SessionMetadata {
     participantId: String
     createdFor: String
+    """REQ-420: 1 or 2 for a paired session, null otherwise"""
+    visit: Int
   }
 
   input SessionInput {
@@ -138,8 +141,90 @@ export const typeDefs = `#graphql
     mode: String!
     status: String!
     completionPercentage: Float
+    """REQ-420: the pair this session belongs to; null for a single session"""
+    pairId: ID
     createdAt: String!
     updatedAt: String!
+  }
+
+  # ============================================================================
+  # Paired sessions (REQ-420)
+  # ============================================================================
+
+  type Pair {
+    _id: ID!
+    name: String!
+    party: String!
+    groupIds: [ID!]!
+    returnWindowDays: Int!
+  }
+
+  type PairGroup {
+    _id: ID!
+    name: String!
+    focalNode: String
+    opponentNode: String
+  }
+
+  """status: not_started | in_progress | completed | voided"""
+  type CodeVisit {
+    groupId: ID!
+    status: String!
+    visit: Int
+    startedAt: String
+    completedAt: String
+  }
+
+  type CodeRow {
+    code: String!
+    visits: [CodeVisit!]!
+    paired: Boolean!
+    voided: Boolean!
+    lapsed: Boolean!
+    createdAt: String
+  }
+
+  type PairStats {
+    total: Int!
+    paired: Int!
+    waiting: Int!
+    lapsed: Int!
+    voided: Int!
+    unused: Int!
+    suggested: Int!
+    progress: Float!
+  }
+
+  type CodeAttempt {
+    at: String!
+    codeEntered: String!
+    participantId: String
+    groupId: ID!
+    reason: String!
+  }
+
+  type PairCodes {
+    pair: Pair!
+    groups: [PairGroup!]!
+    codes: [CodeRow!]!
+    stats: PairStats!
+    attempts: [CodeAttempt!]!
+  }
+
+  input PairInput {
+    name: String
+    description: String
+    party: String!
+    maxK: Int!
+    scenariosPerSession: Int!
+    targetSizePerScenario: Int!
+    codeCount: Int!
+    returnWindowDays: Int
+  }
+
+  type PairResult {
+    pairId: ID!
+    groupIds: [ID!]!
   }
 
   type GroupConfig {
@@ -210,6 +295,9 @@ export const typeDefs = `#graphql
     submission(id: ID!): Submission
     recentSubmissions(limit: Int = 20): [Submission!]!
     submissionsByGroup(groupId: ID!): [Submission!]!
+
+    # REQ-420.34 (admin)
+    pairCodes(pairId: ID!): PairCodes!
     
   }
 
@@ -223,12 +311,20 @@ export const typeDefs = `#graphql
     
     # Mode 3: Mixed (NEW)
     createMixedGroup(input: GroupConfigInput!, name: String!, description: String): MixedGroupResult!
-    startMixedSession(groupId: ID!, participantId: String): MixedSessionResult!
+    startMixedSession(groupId: ID!, participantId: String, code: String): MixedSessionResult!
+
+    # Paired sessions (REQ-420)
+    createPair(input: PairInput!): PairResult!
+    addCodes(pairId: ID!, count: Int!): Int!
+    setReturnWindow(pairId: ID!, days: Int!): Pair!
+    """REQ-420.11: FIRST | SECOND | RESUME | INVALID | DONE | OTHER_IN_PROGRESS | VOIDED | DEVICE_USED"""
+    checkCode(groupId: ID!, code: String!, participantId: String): String!
     
     # Unified survey flow
     startSurvey(sessionId: ID!, participantId: String, consent: ConsentInput): Submission!
     saveSurveyAnswer(submissionId: ID!, scenarioId: ID!, cooperationProbability: Float!, responseTime: Int!): Submission!
-    completeSurvey(submissionId: ID!, registrationCode: String!, email: String!, questionnaire: [QuestionnaireAnswerInput!]!): Submission!
+    """registrationCode: required except in a paired session (REQ-420.32)"""
+    completeSurvey(submissionId: ID!, registrationCode: String, email: String!, questionnaire: [QuestionnaireAnswerInput!]!): Submission!
     
     # Realised round draw (backend-authoritative random selection for payment)
     drawRealisedRound(submissionId: ID!): DebriefResult!

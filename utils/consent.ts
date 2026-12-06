@@ -16,6 +16,23 @@ export function saveConsent(): void {
   }
 }
 
+// REQ-420.9: the code checked on a paired session's welcome page, sent when the first scenario is entered
+const CODE_KEY = 'survey_pair_code';
+export function savePairCode(code: string): void {
+  try {
+    sessionStorage.setItem(CODE_KEY, code);
+  } catch {
+    // storage unavailable — startMixedSession then refuses the missing code (CODE_REJECTED:INVALID)
+  }
+}
+export function readPairCode(): string | null {
+  try {
+    return sessionStorage.getItem(CODE_KEY);
+  } catch {
+    return null;
+  }
+}
+
 export function readConsent(): Consent | null {
   try {
     return JSON.parse(sessionStorage.getItem(KEY) ?? 'null');

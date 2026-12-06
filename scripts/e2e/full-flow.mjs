@@ -2,7 +2,7 @@
 // Admin launches a Mixed Mode group → participant A completes the survey from the invite link →
 // participant B stops halfway → admin exports the payment ledger. Proves that the amount shown
 // on the debrief = Submission.payoutNtd = the ledger's Total Payout. Then runs the edge cases
-// EC-1…EC-15 (leave and return, attend twice, another device, full group, guards, delete, …).
+// EC-1…EC-19 (leave and return, attend twice, another device, full group, guards, delete, paired sessions, …).
 // Usage: npm run test:e2e   (builds dist/ first)
 // Output: test-results/e2e/<timestamp>/ — shots/, report.html, report.pdf, payments*.csv, server.log
 import { spawn, execFileSync } from 'node:child_process';
@@ -19,6 +19,8 @@ import { QUESTIONNAIRE } from '../../utils/questionnaire.js';
 import { SessionModel } from '../../backend/models/Session.js';
 import { ScenarioModel } from '../../backend/models/Scenario.js';
 import { SubmissionModel } from '../../backend/models/Submission.js';
+import { PairModel, CodeModel, CodeAttemptModel } from '../../backend/models/Pair.js';
+import { CODE_ALPHABET, CODE_CONTACT, CODE_MESSAGES, formatCode, normalizeCode, pairLabel } from '../../utils/pairCodes.js';
 import {
   POINT_TO_NTD, PARTICIPATION_FEE_NTD, MIN_TOTAL_NTD, MAX_TOTAL_NTD, payoffPoints, totalPayoutNtd,
 } from '../../utils/payment.js';
@@ -65,6 +67,10 @@ const DEVICES = {
   C: { timezoneId: 'Europe/Berlin', locale: 'de-DE' },
   E: { timezoneId: 'Australia/Sydney', locale: 'en-AU' },
   X: { timezoneId: 'Asia/Singapore', locale: 'en-SG' },
+  // The paired participant's three devices (step 13)
+  P1: { timezoneId: 'Asia/Seoul', locale: 'ko-KR' },
+  P2: { timezoneId: 'Europe/London', locale: 'en-GB' },
+  P3: { timezoneId: 'America/Los_Angeles', locale: 'es-US' },
   // Own timezone: on a phone the fingerprint ignores the user agent, so sharing A's would make it "A again"
   firefox: { timezoneId: 'Asia/Tokyo', locale: 'zh-TW', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.0; rv:128.0) Gecko/20100101 Firefox/128.0' },
 };
@@ -95,6 +101,10 @@ const EDGE_CASES = [
   ['EC-13', 'No participant completed yet', 'Export Payments disabled (REQ-408.7)'],
   ['EC-14', 'Same device, another group\'s invite link', `「${FULL_MSG}」 on arrival; nothing created; API start refused (REQ-313.1)`],
   ['EC-15', 'Admin deletes a session (list and session page)', 'Refused without a valid admin login; Cancel changes nothing; on confirm the session and all its data are gone, others stay, the device can take part again (REQ-304.1)'],
+  ['EC-16', 'Paired: wrong registration code', '「代碼不正確…」, cannot continue; the attempt is logged for the admin (REQ-420.11, REQ-420.19)'],
+  ['EC-17', 'Paired: second visit on another device, leaves halfway, resumes on a third', 'Same scenarios as visit 1, reshuffled; the third device continues at the next scenario with no intro, same session and submission (REQ-420.15, REQ-420.23)'],
+  ['EC-18', 'Paired: the same device again — same code after completing, then another code', '「您已完成這個部分」, then 「此裝置已使用其他代碼參與…」; nothing created (REQ-420.11, REQ-420.17)'],
+  ['EC-19', 'Paired: admin deletes one session of a pair', 'The confirmation names both; both sessions, their data, codes and attempts are gone (REQ-420.4)'],
 ];
 
 // The report's roadmap (NFR-8.2): journey stage → happy-path step → edge cases
@@ -108,6 +118,7 @@ const ROADMAP = [
   ['Payment ledger', 'ledger', ['EC-13']],
   ['Behind the UI (direct API)', null, ['EC-12']],
   ['Removing a session', null, ['EC-15']],
+  ['Paired sessions: one code, two visits', 'paired', ['EC-16', 'EC-17', 'EC-18', 'EC-19']],
 ];
 {
   const placed = ROADMAP.flatMap(([, , ids]) => ids);
@@ -379,13 +390,15 @@ async function answerQuestionnaire(page, picks, { prefix, record = false, full =
   await page.waitForURL(/\/survey\/outro\/4\b/);
 }
 
-/** Outro steps 1–5 with a code, questionnaire answers and email; returns the debrief total. */
+/** Outro steps 1–5 with a code (none: a paired session, which starts at step 2), questionnaire answers and email; returns the debrief total. */
 async function finishOutro(page, { code, email, answers, prefix, record }) {
-  await page.waitForURL(/\/survey\/outro\/1\b/);
-  await settle(page);
-  await page.locator('input[placeholder="請輸入代碼"]').fill(code);
-  if (record) await shot(page, `${prefix}-outro-code`, `Outro 1: registration code ${code}`);
-  await click(button(page, '下一步'));
+  if (code) {
+    await page.waitForURL(/\/survey\/outro\/1\b/);
+    await settle(page);
+    await page.locator('input[placeholder="請輸入代碼"]').fill(code);
+    if (record) await shot(page, `${prefix}-outro-code`, `Outro 1: registration code ${code}`);
+    await click(button(page, '下一步'));
+  }
   await page.waitForURL(/\/survey\/outro\/2\b/);
   await page.getByText('合計').first().waitFor({ timeout: 30_000 });
   await settle(page);
@@ -420,6 +433,15 @@ async function expectTurnedAway(context, url, prefix, label) {
   await settle(page);
   await shot(page, `${prefix}-after-intro`, `${label} — after the intro and 進入測驗: ${outcome}`);
   return { page, outcome };
+}
+
+/** Paired welcome page (REQ-420.9): type a code, press 驗證代碼, return the status message. */
+async function enterCode(page, code) {
+  await page.locator('#pair-code').fill(code);
+  await click(button(page, '驗證代碼'), REMOTE ? 120_000 : 15_000); // enabled once the bot check has a token
+  const status = page.locator('[role="status"]', { hasText: CODE_CONTACT });
+  await status.waitFor({ timeout: 15_000 });
+  return (await status.innerText()).split('\n')[0].trim();
 }
 
 // ── DB + API helpers ─────────────────────────────────────────────────────────
@@ -1081,6 +1103,181 @@ async function journey() {
       check(`${t.where}: the device can take part again (REQ-313.1)`, null, (await start(t.participantId)).error);
     }
   }, { needs: ['participantA'] });
+
+  await step('paired', '13. Paired sessions: one code, two visits on three devices (REQ-420)', async () => {
+    const PAIR_NAME = 'E2E paired';
+    const page = adminPage;
+    run.activePage = page;
+    await page.goto(`${BASE_URL}/admin/setup/mixed`);
+    await settle(page);
+    await click(page.getByRole('radio', { name: 'Paired (配對)' }));
+    for (const handle of await page.locator('[role="slider"]').all()) {
+      await handle.focus();
+      await handle.press('Home');
+    }
+    await page.getByLabel('Codes', { exact: true }).fill('3');
+    await page.locator('input[placeholder*="配對"]').fill(PAIR_NAME);
+    await settle(page);
+    const setupText = await bodyText(page);
+    check('Paired setup creates 國國 + 國民 (REQ-420.1)', true, setupText.includes('Creates 國國 + 國民'));
+    check(`Est. cost = 3 codes × 2 × NT$ ${MAX_TOTAL_NTD} (REQ-420.37)`, true, setupText.includes(`NT$ ${(3 * 2 * MAX_TOTAL_NTD).toLocaleString()}`));
+    await shot(page, 'paired-setup', `Paired setup: participants 國民黨, max k ${STUDY.maxK}, 3 codes, return window 14 days`);
+    await click(button(page, 'Launch Paired Sessions'));
+    await click(button(page, 'Yes, Launch'));
+    await page.waitForURL(/\/admin\/view\/batch\/[^/?]+/, { timeout: 60_000 });
+    await settle(page);
+
+    const pair = await col(PairModel).findOne({ name: PAIR_NAME });
+    const groups = await col(SessionGroupModel).find({ pairId: pair?._id ?? '-' }).toArray();
+    const g = Object.fromEntries(groups.map((x) => [pairLabel(x.config.focalNode, x.config.opponentNode), x]));
+    check('One pair of two sessions 國國 + 國民 (REQ-420.1)', '國國,國民', Object.keys(g).sort().join(','));
+    check('Session names end in ・國國 / ・國民', `${PAIR_NAME}・國國 / ${PAIR_NAME}・國民`, `${g['國國']?.name} / ${g['國民']?.name}`);
+    check('Opens the same-party session\'s page', `/admin/view/batch/${g['國國']?._id}`, pathOf(page));
+    const pool = async (groupId) => Object.fromEntries((await col(ScenarioModel).find({ groupId }).toArray())
+      .map((x) => [x.poolIndex, JSON.stringify([x.activeEdgeIds, x.edgeStates])]));
+    check('Both pools hold the same scenario at each pool position (REQ-420.36)', JSON.stringify(await pool(g['國國']._id)), JSON.stringify(await pool(g['國民']._id)));
+
+    const [download] = await Promise.all([page.waitForEvent('download'), click(button(page, 'Download Codes'))]);
+    await download.saveAs(path.join(OUT_DIR, 'paired-codes.csv'));
+    const [codesHeader = [], ...codeRows] = parseCsv((await fs.readFile(path.join(OUT_DIR, 'paired-codes.csv'), 'utf8')).replace(/^\uFEFF/, '')).filter((r) => r.some(Boolean));
+    const codes = codeRows.map((r) => r[0]);
+    const shape = new RegExp(`^[${CODE_ALPHABET}]{4}-[${CODE_ALPHABET}]{4}$`);
+    check('Codes CSV: 3 codes shown as XXXX-XXXX from the 31 symbols (REQ-420.5)', true, codes.length === 3 && codes.every((c) => shape.test(c)));
+    check('Codes CSV = the codes stored', (await col(CodeModel).find({ pairId: pair._id }).toArray()).map((c) => formatCode(c._id)).sort().join(' '), [...codes].sort().join(' '));
+    check('Codes CSV columns', 'Code,國國 Status,國國 Completed At,國民 Status,國民 Completed At,Paired,Lapsed,Voided', codesHeader.join(','));
+    const links = { 國國: await page.getByLabel('國國 link').inputValue(), 國民: await page.getByLabel('國民 link').inputValue() };
+    await shot(page, 'paired-admin-new', 'Paired session page right after launch: both links, 3 unused codes');
+    const [code] = codes;
+
+    // ── Visit 1, device P1 ──
+    const ctx1 = await newContext(DEVICES.P1);
+    const p1 = await openPage(ctx1, links['國國']);
+    check('Paired link asks for the registration code (REQ-420.9)', true, await p1.locator('#pair-code').isVisible());
+    check('繼續 disabled before a code is accepted', true, await button(p1, '繼續').isDisabled());
+    ec('EC-16');
+    check('Wrong code → 「代碼不正確…」', CODE_MESSAGES.INVALID, await enterCode(p1, 'ZZZZ-ZZZZ'));
+    check('Wrong code: 繼續 stays disabled', true, await button(p1, '繼續').isDisabled());
+    check('Wrong code logged as INVALID (REQ-420.19)', 1, await col(CodeAttemptModel).countDocuments({ groupId: g['國國']._id, reason: 'INVALID' }));
+    await shot(p1, 'paired-wrong-code', 'Welcome page, wrong code ZZZZ-ZZZZ: 代碼不正確 (EC-16)');
+    ec(null);
+    check('Code typed in lower case with a space → first visit (REQ-420.7)', CODE_MESSAGES.FIRST, await enterCode(p1, code.toLowerCase().replace('-', ' ')));
+    await shot(p1, 'paired-first', `Welcome page, code ${code}: 這是您第一次參與（第一部分）`);
+    await p1.getByLabel('我已閱讀並同意參與本研究').check();
+    await click(button(p1, '繼續'));
+    await intro(p1);
+    const out1 = await enterSurvey(p1);
+    if (out1 !== 'scenarios') throw new Error(`進入測驗 failed: ${out1}`);
+    const s1 = await col(SessionModel).findOne({ groupId: g['國國']._id });
+    check('Visit 1 session: code, visit 1, this device (REQ-420.16)', `${normalizeCode(code)}/1/1`, `${s1?.metadata?.code}/${s1?.metadata?.visit}/${s1?.metadata?.deviceIds?.length}`);
+    for (let i = 0; i < STUDY.scenariosPerSession; i++) await answerScenario(p1, i, 40 + i * 10, STUDY.scenariosPerSession, false);
+    await p1.waitForURL(/\/survey\/outro\/\d/);
+    check('Last scenario goes straight to the debrief, no code step (REQ-420.32)', '/survey/outro/2', pathOf(p1));
+    await finishOutro(p1, { code: null, email: 'e2e-paired@example.com', answers: A.answers, prefix: 'paired-1', record: false });
+    const sub1 = await col(SubmissionModel).findOne({ sessionId: s1._id });
+    check('Visit 1 completed with the code recorded (REQ-420.32)', `true/${code}`, `${sub1?.isCompleted}/${sub1?.registrationCode}`);
+
+    // ── Visit 2 on device P2, leaves halfway; resumes on device P3 ──
+    ec('EC-17');
+    const poolOrder = async (session) => {
+      const byId = new Map((await col(ScenarioModel).find({ _id: { $in: session.scenarioIds } }).toArray()).map((x) => [x._id, x.poolIndex]));
+      return session.scenarioIds.map((id) => byId.get(id));
+    };
+    const order1 = await poolOrder(s1);
+    const ctx2 = await newContext(DEVICES.P2);
+    const p2 = await openPage(ctx2, links['國民']);
+    check('Same code on the other link, another device → 「歡迎回來…」', CODE_MESSAGES.SECOND, await enterCode(p2, code));
+    await shot(p2, 'paired-second', 'Other session\'s link on a second device: 歡迎回來，這是您的第二部分');
+    await p2.getByLabel('我已閱讀並同意參與本研究').check();
+    await click(button(p2, '繼續'));
+    await intro(p2);
+    const out2 = await enterSurvey(p2);
+    if (out2 !== 'scenarios') throw new Error(`進入測驗 failed: ${out2}`);
+    const s2 = await col(SessionModel).findOne({ groupId: g['國民']._id });
+    const order2 = await poolOrder(s2);
+    check('Visit 2 session: visit 2', 2, s2?.metadata?.visit);
+    check('Visit 2 has visit 1\'s scenarios (same pool positions) (REQ-420.23)', [...order1].sort().join(','), [...order2].sort().join(','));
+    observe('Pool positions in the order shown, visit 1 / visit 2 (reshuffled)', `${order1.join(',')} / ${order2.join(',')}`);
+    for (let i = 0; i < 2; i++) await answerScenario(p2, i, 30, STUDY.scenariosPerSession, false);
+    await ctx2.close();
+
+    const ctx3 = await newContext(DEVICES.P3);
+    const p3 = await openPage(ctx3, links['國民']);
+    check('Third device, same code → 「…將從中斷處繼續」', CODE_MESSAGES.RESUME, await enterCode(p3, code));
+    await shot(p3, 'paired-resume', 'Third device: 您上次尚未完成，將從中斷處繼續');
+    await p3.getByLabel('我已閱讀並同意參與本研究').check();
+    await click(button(p3, '繼續'));
+    await p3.waitForURL(/\/survey\/(scenarios|intro)\//, { timeout: 30_000 });
+    check('Continues at scenario 3 with no intro (REQ-420.15)', '/survey/scenarios/2', pathOf(p3));
+    for (let i = 2; i < STUDY.scenariosPerSession; i++) await answerScenario(p3, i, 60, STUDY.scenariosPerSession, i === 2);
+    await p3.waitForURL(/\/survey\/outro\/\d/);
+    await finishOutro(p3, { code: null, email: 'e2e-paired@example.com', answers: A.answers, prefix: 'paired-2', record: false });
+    const visit2 = await col(SessionModel).find({ groupId: g['國民']._id }).toArray();
+    const subs2 = await col(SubmissionModel).find({ sessionId: s2._id }).toArray();
+    check('One session, one completed submission of 5 answers, two devices bound (REQ-420.15)', '1/1/true/5/2',
+      `${visit2.length}/${subs2.length}/${subs2[0]?.isCompleted}/${subs2[0]?.results?.length}/${visit2[0]?.metadata?.deviceIds?.length}`);
+
+    // ── Device P1 again ──
+    ec('EC-18');
+    const p1b = await openPage(ctx1, links['國國']);
+    check('Same device, same code after completing → 「您已完成這個部分」', CODE_MESSAGES.DONE, await enterCode(p1b, code));
+    check('Same device, another code → 「此裝置已使用其他代碼參與…」', CODE_MESSAGES.DEVICE_USED, await enterCode(p1b, codes[1]));
+    check('繼續 stays disabled', true, await button(p1b, '繼續').isDisabled());
+    check('Nothing created for the other code', 0, await col(SessionModel).countDocuments({ 'metadata.code': normalizeCode(codes[1]) }));
+    await shot(p1b, 'paired-device-used', 'First device with another code: 此裝置已使用其他代碼參與 (EC-18)');
+    await ctx1.close();
+    await ctx3.close();
+
+    // ── Admin: panel, code column, both CSVs (REQ-420.34–.37) ──
+    ec(null);
+    run.activePage = page;
+    await page.goto(`${BASE_URL}/admin/view/batch/${g['國民']._id}`);
+    await settle(page);
+    await page.getByRole('region', { name: 'Paired codes' }).waitFor({ timeout: 15_000 });
+    const tile = async (hint) => Number((await page.locator(`[title="${hint}"]`).innerText()).match(/\d+/)?.[0]);
+    check('Panel: 1 paired, 2 unused (REQ-420.29)', '1/2', `${await tile('Both sessions completed')}/${await tile('Never entered')}`);
+    const attempts = await col(CodeAttemptModel).countDocuments({ groupId: { $in: groups.map((x) => x._id) } });
+    check('Panel lists every failed attempt (REQ-420.19)', `Failed attempts (${attempts})`, await page.locator('summary', { hasText: 'Failed attempts' }).innerText());
+    const mixedTable = page.locator('table', { has: page.getByRole('columnheader', { name: 'Participant ID' }) });
+    check('Submission table shows the code (REQ-420.35)', 1, await mixedTable.locator('td', { hasText: code }).count());
+    check('Budget = 3 codes × NT$ max (REQ-420.37)', true, (await bodyText(page)).includes(`NT$ ${(3 * MAX_TOTAL_NTD).toLocaleString()} (3 codes)`));
+    await shot(page, 'paired-admin', 'Paired session page (國民): panel 1 paired / 2 unused, code column, failed attempts');
+
+    const [research] = await Promise.all([page.waitForEvent('download'), click(button(page, 'Export CSV'))]);
+    await research.saveAs(path.join(OUT_DIR, 'paired-research.csv'));
+    const [rHeader = [], ...rRows] = parseCsv((await fs.readFile(path.join(OUT_DIR, 'paired-research.csv'), 'utf8')).replace(/^\uFEFF/, '')).filter((r) => r.some(Boolean));
+    const rCol = (name) => rRows.map((r) => r[rHeader.indexOf(name)]);
+    check('Research CSV ends with Visit, Visit Started At, Pool Index (REQ-420.36)', 'Visit,Visit Started At,Pool Index', rHeader.slice(-3).join(','));
+    check('Research CSV: every row visit 2, started when the session was created', `2/${s2.createdAt.toISOString()}`, `${[...new Set(rCol('Visit'))].join('|')}/${[...new Set(rCol('Visit Started At'))].join('|')}`);
+    check('Research CSV: pool positions = visit 1\'s', [...order1].sort().join(','), rCol('Pool Index').sort().join(','));
+    const ledger = await exportPayments(page, 'paired-payments.csv');
+    check('Ledger ends with Visit, Visit Started At, Pool Indexes (REQ-420.36)', 'Visit,Visit Started At,Pool Indexes', ledger.header.slice(-3).join(','));
+    const row = ledger.byId[subs2[0]._id] ?? {};
+    check('Ledger row: code, visit 2, pool positions in the order shown', `${code}/2/${order2.join(';')}`, `${row['Registration Code']}/${row.Visit}/${row['Pool Indexes']}`);
+
+    // ── Delete one session of the pair (REQ-420.4) ──
+    ec('EC-19');
+    const sessionIds = (await col(SessionModel).find({ groupId: { $in: groups.map((x) => x._id) } }).toArray()).map((x) => x._id);
+    await page.goto(`${BASE_URL}/admin/view/batch`);
+    await settle(page);
+    check('List badges 配對 國國 and 配對 國民 (REQ-420.3)', 2, await page.getByText(/^配對 國[國民]$/).count());
+    let message = '';
+    page.once('dialog', (dialog) => { message = dialog.message(); return dialog.accept(); });
+    await click(page.locator('tr', { hasText: `${PAIR_NAME}・國民` }).getByRole('button', { name: 'Delete', exact: true }));
+    await page.getByText('Group deleted').first().waitFor({ timeout: 15_000 });
+    await settle(page);
+    check('Confirmation names both sessions', true, message.includes(`${PAIR_NAME}・國國`) && message.includes(`${PAIR_NAME}・國民`));
+    check('Both rows left the list', 0, await page.locator('tr', { hasText: PAIR_NAME }).count());
+    check('Pair, sessions, submissions, scenarios, codes and attempts removed (pairs/groups/sessions/submissions/scenarios/codes/attempts)', '0/0/0/0/0/0/0', [
+      await col(PairModel).countDocuments({ _id: pair._id }),
+      await col(SessionGroupModel).countDocuments({ pairId: pair._id }),
+      await col(SessionModel).countDocuments({ _id: { $in: sessionIds } }),
+      await col(SubmissionModel).countDocuments({ sessionId: { $in: sessionIds } }),
+      await col(ScenarioModel).countDocuments({ groupId: { $in: groups.map((x) => x._id) } }),
+      await col(CodeModel).countDocuments({ pairId: pair._id }),
+      await col(CodeAttemptModel).countDocuments({ groupId: { $in: groups.map((x) => x._id) } }),
+    ].join('/'));
+    await shot(page, 'paired-deleted', 'Session list after deleting 國民: both sessions of the pair are gone (EC-19)');
+  }, { needs: ['admin'] });
 
   await deviceC.close();
   await admin.close();

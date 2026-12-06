@@ -1,8 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { saveConsent } from '../utils/consent';
+import { saveConsent, savePairCode } from '../utils/consent';
+import { checkCode, fetchSession, startMixedSession, startSurvey } from '../utils/graphqlClient';
+import { getParticipantId } from '../utils/participantId';
+import { saveSession } from '../utils/surveySession';
+import { CODE_CONTACT, CODE_MESSAGES, CODE_OK, normalizeCode } from '../utils/pairCodes.js';
+import TurnstileWidget from './TurnstileWidget';
 
-const SurveyWelcome: React.FC = () => {
+interface SurveyWelcomeProps {
+  /** REQ-420.9: the link belongs to a pair — the participant enters their registration code here */
+  paired?: boolean;
+  isTurnstileVerified?: boolean;
+  onTurnstileVerified?: () => void;
+}
+
+const SurveyWelcome: React.FC<SurveyWelcomeProps> = ({ paired = false, isTurnstileVerified = false, onTurnstileVerified }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const sessionId = searchParams.get('sessionId');
@@ -10,7 +22,16 @@ const SurveyWelcome: React.FC = () => {
   const mode = searchParams.get('mode');
   const [isChrome, setIsChrome] = useState<boolean>(true);
   const [hasConsented, setHasConsented] = useState(false); // REQ-417
-  const canStart = isChrome && hasConsented;
+  // REQ-420.9–11: code, its checked status, and the Turnstile check that must come first (REQ-420.10)
+  const [code, setCode] = useState('');
+  const [codeStatus, setCodeStatus] = useState<string | null>(null);
+  const [needsTurnstile, setNeedsTurnstile] = useState(!isTurnstileVerified);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileKey, setTurnstileKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const codeOk = codeStatus !== null && CODE_OK.includes(codeStatus);
+  const canStart = isChrome && hasConsented && (!paired || codeOk) && !busy;
 
   useEffect(() => {
     const ua = navigator.userAgent;
@@ -18,9 +39,79 @@ const SurveyWelcome: React.FC = () => {
     setIsChrome((/Chrome\//.test(ua) || /CriOS\//.test(ua)) && !/Edg\//.test(ua) && !/OPR\//.test(ua));
   }, []);
 
+  // App learns the bot-check cookie is still valid after this page mounted
+  useEffect(() => {
+    if (isTurnstileVerified) setNeedsTurnstile(false);
+  }, [isTurnstileVerified]);
+  const canCheck = Boolean(normalizeCode(code)) && !busy && (!needsTurnstile || Boolean(turnstileToken));
+
+  const resetTurnstile = () => {
+    setNeedsTurnstile(true);
+    setTurnstileToken(null);
+    setTurnstileKey((k) => k + 1);
+  };
+
+  const handleCheckCode = async () => {
+    if (!canCheck || !groupId) return;
+    setBusy(true);
+    setCodeError(null);
+    try {
+      if (needsTurnstile) {
+        const response = await fetch('/api/turnstile/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: turnstileToken }),
+        });
+        const body = await response.json();
+        if (!response.ok || !body.success) {
+          setCodeError('驗證未通過，請再試一次。');
+          resetTurnstile();
+          return;
+        }
+        setNeedsTurnstile(false);
+        onTurnstileVerified?.();
+      }
+      setCodeStatus(await checkCode(groupId, code, await getParticipantId()));
+    } catch (error) {
+      // The 2-hour bot-check cookie expired since the page opened: solve the widget again
+      if (error instanceof Error && error.message.includes('Turnstile')) resetTurnstile();
+      setCodeError('無法驗證代碼，請稍後再試。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // REQ-420.15: the same code on another device continues where it stopped — no intro
+  const resume = async () => {
+    setBusy(true);
+    try {
+      const pid = await getParticipantId();
+      const { sessionId: resumedId } = await startMixedSession(groupId!, pid, normalizeCode(code));
+      const [session, submission] = await Promise.all([fetchSession(resumedId), startSurvey(resumedId, pid)]);
+      const answered = submission.results?.length ?? 0;
+      const path = answered >= (session?.scenarios?.length ?? 0)
+        ? `/survey/outro/2?sessionId=${resumedId}` // every scenario answered: the debrief (REQ-420.32)
+        : `/survey/scenarios/${answered}?sessionId=${resumedId}`;
+      saveSession(resumedId, submission._id, path);
+      navigate(path, { replace: true });
+    } catch (error) {
+      const rejected = error instanceof Error ? error.message.match(/CODE_REJECTED:(\w+)/) : null;
+      if (rejected) setCodeStatus(rejected[1]);
+      else setCodeError('無法繼續，請稍後再試。');
+      setBusy(false);
+    }
+  };
+
   const handleStart = () => {
     if (!canStart) return;
     saveConsent(); // REQ-417: recorded with the submission when it is created
+    if (paired) {
+      savePairCode(normalizeCode(code));
+      if (codeStatus === 'RESUME') {
+        resume();
+        return;
+      }
+    }
     // Mixed Mode: Preserve groupId + mode through intro
     if (groupId && mode === 'mixed') {
       navigate(`/survey/intro/0?groupId=${groupId}&mode=mixed`);
@@ -70,6 +161,59 @@ const SurveyWelcome: React.FC = () => {
             </p>
           </div>
 
+          {/* REQ-420.9: registration code, checked before the intro */}
+          {paired && (
+            <div className="space-y-3 border border-indigo-100 bg-indigo-50/50 rounded-2xl p-5 sm:p-6">
+              <label htmlFor="pair-code" className="block text-lg font-semibold text-gray-800">報名代碼</label>
+              <p className="text-sm text-gray-600">請輸入研究人員提供給您的報名代碼（例如 ABCD-2345）。</p>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <input
+                  id="pair-code"
+                  type="text"
+                  value={code}
+                  onChange={(e) => {
+                    setCode(e.target.value);
+                    setCodeStatus(null); // a changed code must be checked again
+                    setCodeError(null);
+                  }}
+                  placeholder="XXXX-XXXX"
+                  maxLength={16}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  className="flex-1 p-3 border border-gray-300 rounded-xl text-center text-lg tracking-widest uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleCheckCode}
+                  disabled={!canCheck}
+                  className="px-6 py-3 rounded-xl font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {busy && !codeStatus ? '驗證中...' : '驗證代碼'}
+                </button>
+              </div>
+              {needsTurnstile && (
+                <div className="flex justify-center min-h-[70px] items-center">
+                  <TurnstileWidget
+                    key={turnstileKey}
+                    onToken={(token) => {
+                      setTurnstileToken(token);
+                      if (token) setCodeError(null);
+                    }}
+                    onError={setCodeError}
+                  />
+                </div>
+              )}
+              {codeError && <p className="text-sm text-red-600 font-medium">{codeError}</p>}
+              {codeStatus && (
+                <div role="status" className={`rounded-xl border px-4 py-3 ${codeOk ? 'border-green-300 bg-green-50 text-green-900' : 'border-red-300 bg-red-50 text-red-900'}`}>
+                  <p className="font-semibold">{CODE_MESSAGES[codeStatus as keyof typeof CODE_MESSAGES] ?? codeStatus}</p>
+                  <p className="text-sm mt-1 opacity-80">{CODE_CONTACT}</p>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* REQ-417: explicit consent before the study starts */}
           <label htmlFor="consent" className="flex items-center justify-center gap-3 text-lg text-gray-700 cursor-pointer select-none">
             <input
@@ -92,7 +236,7 @@ const SurveyWelcome: React.FC = () => {
                   : 'opacity-50 cursor-not-allowed'
               }`}
             >
-              開始實驗
+              {paired ? '繼續' : '開始實驗'}
             </button>
           </div>
 

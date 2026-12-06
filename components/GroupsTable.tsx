@@ -3,10 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import { fetchAllSessionGroups, SessionGroup, deleteSessionGroup } from '../utils/graphqlClient';
 import { toast } from 'react-hot-toast';
 import { getFocalGroupLabel, getPartnerGroupLabel } from '../utils/nodeDisplay';
+import { pairLabel } from '../utils/pairCodes.js';
 
 // REQ-304.1: shared by the list and the group page. True only when the group was removed.
-export const confirmDeleteGroup = async (groupId: string, groupName: string): Promise<boolean> => {
-  if (!window.confirm(`Are you sure you want to delete group "${groupName}"?\n\nThis will delete all sessions and submissions in this group. This action cannot be undone!`)) {
+// REQ-420.4: a paired session passes both names — deleting one deletes the pair.
+export const confirmDeleteGroup = async (groupId: string, groupNames: string[]): Promise<boolean> => {
+  const what = groupNames.length > 1
+    ? `the paired sessions ${groupNames.map((n) => `"${n}"`).join(' and ')} and their codes`
+    : `group "${groupNames[0]}"`;
+  if (!window.confirm(`Are you sure you want to delete ${what}?\n\nThis will delete all sessions and submissions in ${groupNames.length > 1 ? 'both' : 'this group'}. This action cannot be undone!`)) {
     return false;
   }
   const success = await deleteSessionGroup(groupId); // returns false on error
@@ -38,10 +43,11 @@ const GroupsTable: React.FC = () => {
     }
   };
 
-  const handleDelete = async (groupId: string, groupName: string) => {
-    setDeletingId(groupId);
-    if (await confirmDeleteGroup(groupId, groupName)) {
-      setGroups(prev => prev.filter(g => g._id !== groupId));
+  const handleDelete = async (group: SessionGroup) => {
+    const inGroup = (g: SessionGroup) => (group.pairId ? g.pairId === group.pairId : g._id === group._id);
+    setDeletingId(group._id);
+    if (await confirmDeleteGroup(group._id, groups.filter(inGroup).map((g) => g.name))) {
+      setGroups(prev => prev.filter(g => !inGroup(g)));
     }
     setDeletingId(null);
   };
@@ -112,6 +118,11 @@ const GroupsTable: React.FC = () => {
                       <div className="truncate" title={group.name}>
                         {group.name}
                       </div>
+                      {group.pairId && (
+                        <span className="inline-flex mt-0.5 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-semibold">
+                          配對 {pairLabel(group.config.focalNode, group.config.opponentNode)}
+                        </span>
+                      )}
                       {group.description && (
                         <div className="text-xs text-gray-500 truncate mt-0.5" title={group.description}>
                           {group.description}
@@ -167,7 +178,7 @@ const GroupsTable: React.FC = () => {
                           View
                         </button>
                         <button
-                          onClick={() => handleDelete(group._id, group.name)}
+                          onClick={() => handleDelete(group)}
                           disabled={deletingId === group._id}
                           className="text-red-600 hover:text-red-800 hover:underline font-medium disabled:opacity-50"
                         >

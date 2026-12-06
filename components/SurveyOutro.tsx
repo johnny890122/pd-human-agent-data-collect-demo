@@ -78,9 +78,11 @@ export interface SurveyOutroProps {
   currentStep: number;
   /** Navigate to a different debrief sub-page (updates the URL via the parent). */
   onNavigateStep: (step: number) => void;
+  /** REQ-420.32: a paired session took the code on the welcome page — step 1 is skipped, no code is sent */
+  paired?: boolean;
 }
 
-const SurveyOutro: React.FC<SurveyOutroProps> = ({ results: resultsProp, onBack: _onBack, onComplete, entryId, currentStep: step, onNavigateStep }) => {
+const SurveyOutro: React.FC<SurveyOutroProps> = ({ results: resultsProp, onBack: _onBack, onComplete, entryId, currentStep: step, onNavigateStep, paired = false }) => {
   const [codeValue, setCodeValue] = useState(() => readStoredCode(entryId));
   const [answers, setAnswers] = useState<Answers>(() => readStoredAnswers(entryId));
   const [emailValue, setEmailValue] = useState('');
@@ -156,7 +158,7 @@ const SurveyOutro: React.FC<SurveyOutroProps> = ({ results: resultsProp, onBack:
   const handleFinalSubmit = async () => {
     if (!isEmailValid || isSubmitting) return;
     // Without the code the payment can't be matched to the participant: ask for it again
-    if (!codeValue.trim()) {
+    if (!paired && !codeValue.trim()) {
       onNavigateStep(1);
       return;
     }

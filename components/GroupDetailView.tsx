@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { fetchSessionGroup, fetchSessionsByGroup, SessionGroup, fetchSubmissionsByGroup, invalidateSubmission, Submission, fetchScenariosByIds } from '../utils/graphqlClient';
-import { Session } from '../types';
+import { fetchSessionGroup, fetchSessionsByGroup, SessionGroup, fetchSubmissionsByGroup, invalidateSubmission, Submission, fetchScenariosByIds, fetchPairCodes } from '../utils/graphqlClient';
+import { PairCodes, Session } from '../types';
 import { toast } from 'react-hot-toast';
 import { AGENTS, ALL_EDGES } from '../constants';
 import { getEdgeDisplayName, getFocalGroupLabel, getPartnerGroupLabel } from '../utils/nodeDisplay';
@@ -22,35 +22,8 @@ const participantCells = (s: Submission) => [
 ];
 import ConfirmationModal from './ConfirmationModal';
 import { confirmDeleteGroup } from './GroupsTable';
-
-// CSV helpers shared by the research export and the payment ledger
-const escapeCSV = (value: any): string => {
-  if (value === null || value === undefined) return '';
-  const str = String(value);
-  // Escape if contains comma, quote, or newline
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-};
-
-// YYYYMMDD_HHmmss
-const csvTimestamp = () => new Date().toISOString()
-  .replace(/[-:]/g, '')
-  .replace(/T/, '_')
-  .replace(/\..+/, '')
-  .slice(0, 15);
-
-// UTF-8 with BOM so Excel shows the Chinese text correctly
-function downloadCsv(filename: string, headers: string[], rows: string[][]) {
-  const csvContent = [headers, ...rows].map(row => row.map(escapeCSV).join(',')).join('\n');
-  const blob = new Blob(['﻿' + csvContent], { type: 'text/csv;charset=utf-8;' });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(link.href);
-}
+import PairCodesPanel from './PairCodesPanel';
+import { csvTimestamp, downloadCsv } from '../utils/csv';
 
 // Helper function to determine submission stage and progress
 interface StageInfo {
@@ -129,6 +102,7 @@ const GroupDetailView: React.FC = () => {
   const [showInvalid, setShowInvalid] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [invalidatingId, setInvalidatingId] = useState<string | null>(null);
+  const [pairData, setPairData] = useState<PairCodes | null>(null); // REQ-420.34
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState>({
     isOpen: false,
     submissionId: null,
@@ -138,7 +112,7 @@ const GroupDetailView: React.FC = () => {
   const handleDeleteGroup = async () => {
     if (!group) return;
     setDeleting(true);
-    if (await confirmDeleteGroup(group._id, group.name)) navigate('/admin/view/batch');
+    if (await confirmDeleteGroup(group._id, pairData?.groups.map((g) => g.name) ?? [group.name])) navigate('/admin/view/batch');
     else setDeleting(false);
   };
 
@@ -254,8 +228,12 @@ const GroupDetailView: React.FC = () => {
 
     async function loadMixedSubmissions() {
       try {
-        const data = await fetchSubmissionsByGroup(groupId!);
+        const [data, pair] = await Promise.all([
+          fetchSubmissionsByGroup(groupId!),
+          group?.pairId ? fetchPairCodes(group.pairId) : null,
+        ]);
         setSubmissions(data);
+        setPairData(pair);
       } catch (e) {
         console.error('Failed to load submissions:', e);
       }
@@ -264,7 +242,7 @@ const GroupDetailView: React.FC = () => {
     loadMixedSubmissions();
     const intervalId = setInterval(loadMixedSubmissions, 5000);
     return () => clearInterval(intervalId);
-  }, [group?.mode]);
+  }, [group?.mode, group?.pairId]);
 
   const handleInvalidate = async (submissionId: string, nextInvalid: boolean) => {
     setInvalidatingId(submissionId);
@@ -324,6 +302,13 @@ const GroupDetailView: React.FC = () => {
       // Step 2: Fetch all scenarios
       const scenarios = await fetchScenariosByIds(Array.from(scenarioIds));
       const scenariosMap = new Map(scenarios.map(s => [s._id, s]));
+      // REQ-420.36: paired sessions add the visit, when it started and the scenario's pool position
+      const sessionMap = new Map(sessions.map(s => [s._id, s]));
+      const pairedCells = (submission: Submission, poolIndex?: number | null) => {
+        if (!group.pairId) return [];
+        const session = sessionMap.get(submission.sessionId);
+        return [session?.metadata?.visit?.toString() || '', session?.createdAt || '', poolIndex?.toString() ?? ''];
+      };
 
       // Step 3: Generate CSV rows (one row per answer)
       const groupName = group.name || "Standalone Session";
@@ -355,7 +340,8 @@ const GroupDetailView: React.FC = () => {
             submission.isCompleted ? 'true' : 'false',
             !submission.isInvalid ? 'true' : 'false',
             submission.createdAt || '',
-            submission.completedAt || ''
+            submission.completedAt || '',
+            ...pairedCells(submission)
           ]);
           continue;
         }
@@ -387,7 +373,8 @@ const GroupDetailView: React.FC = () => {
               submission.isCompleted ? 'true' : 'false',
               !submission.isInvalid ? 'true' : 'false',
               submission.createdAt || '',
-              submission.completedAt || ''
+              submission.completedAt || '',
+              ...pairedCells(submission)
             ]);
             continue;
           }
@@ -413,7 +400,8 @@ const GroupDetailView: React.FC = () => {
             submission.isCompleted ? 'true' : 'false',
             !submission.isInvalid ? 'true' : 'false',
             submission.createdAt || '',
-            submission.completedAt || ''
+            submission.completedAt || '',
+            ...pairedCells(submission, scenario.poolIndex)
           ]);
         }
       }
@@ -439,7 +427,8 @@ const GroupDetailView: React.FC = () => {
         'Submission Completed',
         'Valid',
         'Submission Created At',
-        'Submission Completed At'
+        'Submission Completed At',
+        ...(group.pairId ? ['Visit', 'Visit Started At', 'Pool Index'] : [])
       ];
 
       // Step 6: Download with a timestamped filename
@@ -467,6 +456,10 @@ const GroupDetailView: React.FC = () => {
       const hasPayout = s.realisedPoints != null && s.payoutNtd != null;
       if (!hasPayout) missingPayout++;
       const pointPayout = hasPayout ? pointPayoutNtd(s.realisedPoints!) : null;
+      const session = sessions.find(x => x._id === s.sessionId);
+      const visitCells = group.pairId
+        ? [session?.metadata?.visit?.toString() || '', session?.createdAt || '', (session?.scenarios ?? []).map(x => x.poolIndex).join(';')]
+        : [];
       return [
         s._id,
         s.participantId || '',
@@ -478,6 +471,7 @@ const GroupDetailView: React.FC = () => {
         hasPayout ? String(pointPayout) : '',
         hasPayout ? String(s.payoutNtd) : '',
         s.completedAt || '',
+        ...visitCells,
       ];
     });
 
@@ -492,6 +486,7 @@ const GroupDetailView: React.FC = () => {
       'Point Payout (NTD)',
       'Total Payout (NTD)',
       'Completed At',
+      ...(group.pairId ? ['Visit', 'Visit Started At', 'Pool Indexes'] : []),
     ];
     const safeName = group.name.replace(/[^a-z0-9一-龥_-]/gi, '_');
     const filename = `${safeName}_payments_${csvTimestamp()}.csv`;
@@ -619,7 +614,7 @@ const GroupDetailView: React.FC = () => {
               </span>
               {isMixedMode && (
                 <span className="text-xs text-purple-500">
-                  of budget ≤ NT$ {(estimatedParticipants * MAX_TOTAL_NTD).toLocaleString()}
+                  of budget ≤ NT$ {((pairData ? pairData.codes.length : estimatedParticipants) * MAX_TOTAL_NTD).toLocaleString()}{pairData && ` (${pairData.codes.length} codes)`}
                 </span>
               )}
               {missingPayoutCount > 0 && (
@@ -710,6 +705,8 @@ const GroupDetailView: React.FC = () => {
               </div>
             </div>
           )}
+
+          {pairData && <PairCodesPanel data={pairData} onChange={() => fetchPairCodes(pairData.pair._id).then(setPairData)} />}
 
         </div>
         
@@ -806,6 +803,7 @@ const GroupDetailView: React.FC = () => {
                     <tr className="border-b border-gray-200">
                       <th className="pb-3 font-bold text-gray-600 w-12">#</th>
                       <th className="pb-3 font-bold text-gray-600 w-48">Participant ID</th>
+                      {group.pairId && <th className="pb-3 font-bold text-gray-600 w-28">Code</th>}
                       <th className="pb-3 font-bold text-gray-600 w-40">Scenarios</th>
                       <th className="pb-3 font-bold text-gray-600 w-32">Status</th>
                       <th className="pb-3 font-bold text-gray-600">Progress</th>
@@ -840,6 +838,7 @@ const GroupDetailView: React.FC = () => {
                                 {submission?.participantId || session._id}
                               </div>
                             </td>
+                            {group.pairId && <td className="py-3 font-mono text-xs">{submission?.registrationCode || ''}</td>}
                             <td className="py-3">
                               <button
                                 onClick={() => toggleMixedRow(session._id)}
@@ -944,7 +943,7 @@ const GroupDetailView: React.FC = () => {
                           {/* Expanded Row: Show Scenarios Details */}
                           {isExpanded && (
                             <tr className={`bg-purple-50/20 ${submission?.isInvalid && !showInvalid ? 'opacity-40' : ''}`}>
-                              <td colSpan={6} className="px-4 py-3 border-b border-gray-100">
+                              <td colSpan={group.pairId ? 7 : 6} className="px-4 py-3 border-b border-gray-100">
                                 {session.scenarios && session.scenarios.length > 0 ? (
                                   <table className="w-full text-left text-xs bg-white rounded-md border border-purple-100 overflow-hidden">
                                     <thead className="bg-purple-50">

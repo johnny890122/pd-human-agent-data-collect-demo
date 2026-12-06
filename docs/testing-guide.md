@@ -63,6 +63,29 @@ npm test -- --reporter=verbose
 - ✓ scenarioId 為 String UUID
 - ✓ participantId 支援 (Mixed Mode)
 
+### 7. 配對場次與報名代碼 (REQ-420, Phase 68)
+`npm test backend/__tests__/paired-sessions.test.js`（28 項，in-memory MongoDB）
+- ✓ 建立配對：兩場次 國國+國民（或 民民+民國）、同一題庫位置 `poolIndex` = 同一題；僅管理員
+- ✓ 代碼狀態依序判定：INVALID → DEVICE_USED → VOIDED → DONE → RESUME → OTHER_IN_PROGRESS → SECOND → FIRST；大小寫／空白／連字號不影響；未過 Turnstile 不判定也不記錄
+- ✓ 綁定 = 場次 × 裝置；同碼可換裝置續答（同一 submission）；同裝置可接著做另一場次
+- ✓ 第二次 = 第一次的同一組題、順序重新洗牌；第一次分配「預期配對數最少」的題
+- ✓ 逾期（回訪期限）與作廢代碼的題目優先重新分配；suggested／progress 計算；progress ≥ 100% → 兩場次 completed
+- ✓ 配對場次結束時不需輸入代碼（開始時已寫入）；非配對場次仍需要
+- ✓ 刪除任一場次 = 刪除整組配對；失敗嘗試 90 天 TTL
+
+E2E（`npm run test:e2e`，PC 與手機各跑一次）步驟 13「Paired sessions」與 EC-16…EC-19：UI 建立配對並下載代碼 → 錯誤代碼 → 第一次（無代碼步驟）→ 另一裝置第二次、中途離開 → 第三裝置以代碼續答（不經 intro）→ 同裝置換碼被拒 → 管理頁面板、代碼欄、兩份 CSV 新欄位 → 從列表刪除其中一場次，整組消失。
+
+資料模擬（`npm run sim:data`）P1–P6：代碼持有人兩場次任一順序、兩台裝置；20% 只來一次，以「把完成時間往前移 15 天」模擬時間經過使其逾期，依 suggested 補發代碼直到每題都達 target 配對人數；比對 CSV／付款清單新欄位與 DB。
+
+#### 手動驗證配對流程
+1. `/admin/setup/mixed` →「Paired (配對)」→ 選參與者政黨、Codes、Return window → Launch Paired Sessions。
+2. 場次頁的「Paired Sessions」面板：兩條連結、Download Codes。
+3. 以無痕視窗開「國國」連結，輸入代碼 → 驗證代碼 → 顯示「這是您第一次參與（第一部分）」→ 勾同意 → 繼續。
+4. 完成後用另一個瀏覽器（另一裝置）開「國民」連結、同一代碼 →「歡迎回來，這是您的第二部分」。
+5. 中途關閉，再用第三個瀏覽器開同一連結、同一代碼 →「您上次尚未完成，將從中斷處繼續」→ 直接回到下一題。
+6. 回第一個瀏覽器開「國國」連結輸入另一個代碼 →「此裝置已使用其他代碼參與，請聯絡研究人員」。
+7. 面板的 Failed attempts 應列出被拒的輸入；Export CSV／Export Payments 末三欄為 Visit、Visit Started At、Pool Index(es)。
+
 ## 手動測試 GraphQL API
 
 ### 1. 啟動開發伺服器

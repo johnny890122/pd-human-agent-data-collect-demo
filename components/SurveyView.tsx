@@ -7,6 +7,7 @@ import { generateDesignMatrix } from '../utils/math';
 import { generateTrianglePositions, PayoffMatrix, DecisionSlider, GraphLegend, ALL_LEGEND_ITEMS } from './SurveyShared';
 import SurveyIntro from './SurveyIntro';
 import SurveyOutro from './SurveyOutro';
+import TurnstileWidget from './TurnstileWidget';
 import { saveSession } from '../utils/surveySession';
 import toast from 'react-hot-toast';
 import { ANSWER_LOCKED_MSG } from '../constants';
@@ -21,6 +22,8 @@ interface SurveyViewProps {
   isTurnstileVerified: boolean;
   onTurnstileVerified: () => void;
   mixedModeScenariosPerSession?: number | null;
+  /** REQ-420.32: a paired session — the outro has no code step */
+  paired?: boolean;
 }
 
 
@@ -35,16 +38,13 @@ const SurveyView: React.FC<SurveyViewProps> = ({
   isTurnstileVerified,
   onTurnstileVerified,
   mixedModeScenariosPerSession,
+  paired = false,
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const params = useParams();
   const [searchParams] = useSearchParams();
   const sessionId = searchParams.get('sessionId');
-  const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
-  const turnstileSiteKey = isLocalHost
-    ? '1x00000000000000000000AA'
-    : (import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '0x4AAAAAAC2vj0xOA6Fpx2cd');
 
   // BUG-014: read the URL when navigating, not at render. The session is created (and put in the
   // URL) while an older render's handler is still running; its render-time values would drop it.
@@ -96,10 +96,8 @@ const SurveyView: React.FC<SurveyViewProps> = ({
   const [showTurnstileGate, setShowTurnstileGate] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileError, setTurnstileError] = useState<string | null>(null);
-  const [isTurnstileScriptReady, setIsTurnstileScriptReady] = useState(false);
+  const [turnstileKey, setTurnstileKey] = useState(0); // a new key remounts (resets) the widget
   const [isVerifyingTurnstile, setIsVerifyingTurnstile] = useState(false);
-  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
-  const turnstileWidgetIdRef = useRef<string | null>(null);
 
   // Sync initialEntryId when it loads asynchronously
   useEffect(() => {
@@ -108,76 +106,8 @@ const SurveyView: React.FC<SurveyViewProps> = ({
     }
   }, [initialEntryId, entryId]);
 
-  useEffect(() => {
-    if (!showTurnstileGate) {
-      return;
-    }
-
-    const existingScript = document.getElementById('cf-turnstile-script') as HTMLScriptElement | null;
-    if ((window as any).turnstile) {
-      setIsTurnstileScriptReady(true);
-      return;
-    }
-
-    if (existingScript) {
-      const onLoad = () => setIsTurnstileScriptReady(true);
-      existingScript.addEventListener('load', onLoad);
-      return () => {
-        existingScript.removeEventListener('load', onLoad);
-      };
-    }
-
-    const script = document.createElement('script');
-    script.id = 'cf-turnstile-script';
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.async = true;
-    script.defer = true;
-    script.onload = () => setIsTurnstileScriptReady(true);
-    document.head.appendChild(script);
-  }, [showTurnstileGate]);
-
-  useEffect(() => {
-    if (!showTurnstileGate || !isTurnstileScriptReady || !turnstileContainerRef.current || turnstileWidgetIdRef.current) {
-      return;
-    }
-
-    const turnstile = (window as any).turnstile;
-    if (!turnstile) {
-      return;
-    }
-
-    turnstileWidgetIdRef.current = turnstile.render(turnstileContainerRef.current, {
-      sitekey: turnstileSiteKey,
-      callback: (token: string) => {
-        setTurnstileToken(token);
-        setTurnstileError(null);
-      },
-      'expired-callback': () => {
-        setTurnstileToken(null);
-      },
-      'error-callback': () => {
-        setTurnstileToken(null);
-        setTurnstileError(
-          isLocalHost
-            ? '本地端測試被 Turnstile 阻擋。請將 localhost 加入白名單，或設定本機測試金鑰。'
-            : '驗證載入失敗，請重試。'
-        );
-      },
-    });
-  }, [showTurnstileGate, isTurnstileScriptReady, turnstileSiteKey, isLocalHost]);
-
-  const resetTurnstileWidget = (mode: 'reset' | 'remove' = 'reset') => {
-    const turnstile = (window as any).turnstile;
-    if (turnstile && turnstileWidgetIdRef.current) {
-      if (mode === 'remove') {
-        turnstile.remove(turnstileWidgetIdRef.current);
-      } else {
-        turnstile.reset(turnstileWidgetIdRef.current);
-      }
-    }
-    if (mode === 'remove') {
-      turnstileWidgetIdRef.current = null;
-    }
+  const resetTurnstileWidget = () => {
+    setTurnstileKey((k) => k + 1);
     setTurnstileToken(null);
   };
 
@@ -216,7 +146,6 @@ const SurveyView: React.FC<SurveyViewProps> = ({
       setEntryId(newEntryId);
       setShowTurnstileGate(false);
       onTurnstileVerified();
-      resetTurnstileWidget('remove');
       navigateWithSession('/survey/scenarios/0');
     } catch {
       setTurnstileError('驗證失敗，請再試一次。');
@@ -318,12 +247,14 @@ const SurveyView: React.FC<SurveyViewProps> = ({
       }
       navigateWithSession(`/survey/scenarios/${scenarioIdx + 1}`);
     } else {
+      // REQ-420.32: a paired session took its code on the welcome page, so it skips outro step 1
+      const firstOutro = paired ? 2 : 1;
       const sid = liveSessionId();
-      const nextPath = `/survey/outro/1${sid ? `?sessionId=${sid}` : ''}`;
+      const nextPath = `/survey/outro/${firstOutro}${sid ? `?sessionId=${sid}` : ''}`;
       if (entryId) {
         saveSession(sid || setup._id || '', entryId, nextPath);
       }
-      navigateWithSession('/survey/outro/1');
+      navigateWithSession(`/survey/outro/${firstOutro}`);
     }
   };
 
@@ -336,6 +267,7 @@ const SurveyView: React.FC<SurveyViewProps> = ({
   // Which debrief sub-step within SurveyOutro (code confirm / debrief / email / done); defaults to 1.
   const outroStep = params.outroStep ? parseInt(params.outroStep, 10) : 1;
   const validOutroStep = Number.isInteger(outroStep) && outroStep >= 1 && outroStep <= 5 ? outroStep : 1;
+  const shownOutroStep = paired && validOutroStep === 1 ? 2 : validOutroStep; // REQ-420.32
 
   useEffect(() => {
     if (!isPostIntroStep || isTurnstileVerified) {
@@ -368,11 +300,14 @@ const SurveyView: React.FC<SurveyViewProps> = ({
               </div>
 
               <div className="rounded-xl border border-gray-200 p-4 min-h-[90px] flex items-center justify-center bg-gray-50">
-                {!isTurnstileScriptReady ? (
-                  <span className="text-sm text-gray-500">驗證載入中...</span>
-                ) : (
-                  <div ref={turnstileContainerRef} />
-                )}
+                <TurnstileWidget
+                  key={turnstileKey}
+                  onToken={(token) => {
+                    setTurnstileToken(token);
+                    if (token) setTurnstileError(null);
+                  }}
+                  onError={setTurnstileError}
+                />
               </div>
 
               {turnstileError && (
@@ -384,7 +319,7 @@ const SurveyView: React.FC<SurveyViewProps> = ({
                   onClick={() => {
                     setShowTurnstileGate(false);
                     setTurnstileError(null);
-                    resetTurnstileWidget('remove');
+                    setTurnstileToken(null);
                   }}
                   className="flex-1 py-2.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 transition-colors"
                   disabled={isVerifyingTurnstile}
@@ -414,7 +349,8 @@ const SurveyView: React.FC<SurveyViewProps> = ({
         onBack={onBack}
         onComplete={onComplete}
         entryId={entryId}
-        currentStep={validOutroStep}
+        currentStep={shownOutroStep}
+        paired={paired}
         onNavigateStep={(step) => navigateWithSession(`/survey/outro/${step}`)}
       />
     );

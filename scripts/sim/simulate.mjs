@@ -1,7 +1,9 @@
-// Simulated pilot data check (NFR-9; docs/design.md Phase 55).
+// Simulated pilot data check (NFR-9; docs/design.md Phases 55, 68).
 // Fills a local Mixed Mode study with simulated participants of known behaviour (personas),
 // exports the research CSV and the payment ledger from the real admin page, and checks every
 // value against what was sent — so data problems show up before real participants are recruited.
+// Then a paired study (REQ-420): code holders take both sessions, some never return; their codes
+// lapse and codes are added as suggested until every scenario has its target of paired people.
 // Usage: npm run sim:data   (builds dist/ first)
 // Env: SIM_MAX_K (2) SIM_PER_SESSION (10) SIM_TARGET (2) SIM_CONCURRENCY (8) SIM_SEED (1) SIM_PORT (3300)
 // Output: test-results/sim/<timestamp>/ — report.md, research.csv, payments.csv, ground-truth.json, server.log
@@ -20,6 +22,7 @@ import { SessionGroupModel } from '../../backend/models/SessionGroup.js';
 import { SessionModel } from '../../backend/models/Session.js';
 import { ScenarioModel } from '../../backend/models/Scenario.js';
 import { SubmissionModel } from '../../backend/models/Submission.js';
+import { formatCode } from '../../utils/pairCodes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const env = (name, fallback) => Number(process.env[name] ?? fallback);
@@ -149,7 +152,7 @@ function parseCsv(text) {
   return { header, raw: text, rows: body.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? '']))) };
 }
 
-async function exportCsvs(groupId, token) {
+async function exportCsvs(groupId, token, prefix = '') {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
     const context = await browser.newContext({ acceptDownloads: true });
@@ -163,8 +166,8 @@ async function exportCsvs(groupId, token) {
       await button.waitFor({ state: 'visible', timeout: 30_000 });
       await page.waitForFunction((el) => !el.disabled, await button.elementHandle(), { timeout: 30_000 });
       const [download] = await Promise.all([page.waitForEvent('download'), button.click({ force: true })]);
-      await download.saveAs(path.join(OUT_DIR, file));
-      out[file] = parseCsv((await fs.readFile(path.join(OUT_DIR, file), 'utf8')).replace(/^﻿/, ''));
+      await download.saveAs(path.join(OUT_DIR, prefix + file));
+      out[file] = parseCsv((await fs.readFile(path.join(OUT_DIR, prefix + file), 'utf8')).replace(/^﻿/, ''));
     }
     return out;
   } finally {
@@ -338,6 +341,109 @@ async function runChecks({ db, groupId, truths, full, csv, ledger }) {
   observe('Payouts (NTD)', Object.fromEntries([...new Set(payable.map((s) => s.payoutNtd))].sort((a, b) => a - b).map((v) => [v, payable.filter((s) => s.payoutNtd === v).length])));
 }
 
+// ── Paired study (REQ-420; docs/design.md Phase 68) ─────────────────────────
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ONCE_SHARE = 0.2; // code holders who never come back for the second visit
+const MAX_ROUNDS = 12;
+
+/** One code holder: visit 1 on one device, visit 2 (unless `once`) on another, through the calls the pages make. */
+async function codeHolder(code, groupIds, once) {
+  const order = rand() < 0.5 ? groupIds : [...groupIds].reverse(); // either session may come first (REQ-420.13)
+  const visits = [];
+  for (const [i, groupId] of order.slice(0, once ? 1 : 2).entries()) {
+    const pid = `sim-pair-${code}-${i}`;
+    const { startMixedSession: s } = await gql(
+      'mutation($g: ID!, $p: String, $c: String) { startMixedSession(groupId: $g, participantId: $p, code: $c) { sessionId assignedScenarios { _id } } }',
+      { g: groupId, p: pid, c: code });
+    const { startSurvey: sub } = await gql('mutation($s: ID!, $p: String, $c: ConsentInput) { startSurvey(sessionId: $s, participantId: $p, consent: $c) { _id } }',
+      { s: s.sessionId, p: pid, c: { consentedAt: new Date().toISOString(), version: 'sim' } });
+    for (const scenario of s.assignedScenarios) {
+      await gql('mutation($id: ID!, $sc: ID!, $v: Float!, $t: Int!) { saveSurveyAnswer(submissionId: $id, scenarioId: $sc, cooperationProbability: $v, responseTime: $t) { _id } }',
+        { id: sub._id, sc: scenario._id, v: prob(rand()), t: ms(8000) });
+    }
+    await gql('mutation($id: ID!) { drawRealisedRound(submissionId: $id) { payoutNtd } }', { id: sub._id });
+    // REQ-420.32: no registration code sent — it was taken at the start
+    await gql('mutation($id: ID!, $email: String!, $q: [QuestionnaireAnswerInput!]!) { completeSurvey(submissionId: $id, email: $email, questionnaire: $q) { _id } }',
+      { id: sub._id, email: `${pid}@example.com`, q: QUESTIONNAIRE.map((q) => ({ questionId: q.id, answer: q.options[0] })) });
+    visits.push({ groupId, sessionId: s.sessionId });
+  }
+  return { code, once, visits };
+}
+
+async function pairedStudy({ db, admin, token, initialCodes }) {
+  console.log('\nPaired study (REQ-420)');
+  const { createPair: pair } = await gql('mutation($i: PairInput!) { createPair(input: $i) { pairId groupIds } }', {
+    i: { name: `Simulated pair ${stamp}`, party: 'KMT', maxK: STUDY.maxK, scenariosPerSession: STUDY.scenariosPerSession, targetSizePerScenario: STUDY.targetSizePerScenario, codeCount: initialCodes, returnWindowDays: 14 },
+  }, admin);
+  const stateQuery = 'query($p: ID!) { pairCodes(pairId: $p) { stats { total paired waiting lapsed voided unused suggested progress } codes { code visits { status } } } }';
+  const state = async () => (await gql(stateQuery, { p: pair.pairId }, admin)).pairCodes;
+  const holders = [];
+  const added = [];
+  let state1;
+  for (let round = 1; round <= MAX_ROUNDS; round++) {
+    const unused = (await state()).codes.filter((c) => c.visits.every((v) => v.status === 'not_started')).map((c) => c.code);
+    let next = 0;
+    await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
+      while (next < unused.length) {
+        const code = unused[next++];
+        holders.push(await codeHolder(code, pair.groupIds, rand() < ONCE_SHARE));
+      }
+    }));
+    // Time passes: the single visits' completion moves past the return window, so their codes lapse (REQ-420.26)
+    const single = holders.filter((h) => h.once).map((h) => h.visits[0].sessionId);
+    await db.collection(SubmissionModel.collection.collectionName).updateMany({ sessionId: { $in: single } }, { $set: { completedAt: new Date(Date.now() - 15 * DAY_MS) } });
+    state1 = await state();
+    console.log(`  round ${round}: ${unused.length} codes used → ${state1.stats.paired} paired, ${state1.stats.lapsed} lapsed, suggested ${state1.stats.suggested}`);
+    if (!state1.stats.suggested) break;
+    await gql('mutation($p: ID!, $n: Int!) { addCodes(pairId: $p, count: $n) }', { p: pair.pairId, n: state1.stats.suggested }, admin); // REQ-420.29
+    added.push(state1.stats.suggested);
+  }
+
+  const groups = await db.collection(SessionGroupModel.collection.collectionName).find({ _id: { $in: pair.groupIds } }).toArray();
+  const sessions = await db.collection(SessionModel.collection.collectionName).find({ groupId: { $in: pair.groupIds } }).toArray();
+  const subs = await db.collection(SubmissionModel.collection.collectionName).find({ sessionId: { $in: sessions.map((x) => x._id) } }).toArray();
+  const scenarios = await db.collection(ScenarioModel.collection.collectionName).find({ groupId: { $in: pair.groupIds } }).toArray();
+  const poolOf = new Map(scenarios.map((x) => [String(x._id), x.poolIndex]));
+  const subOf = new Map(subs.map((x) => [x.sessionId, x]));
+  const indexes = (session) => session.scenarioIds.map((id) => poolOf.get(String(id))).sort((a, b) => a - b).join(',');
+  const byCode = new Map();
+  for (const x of sessions) byCode.set(x.metadata.code, [...(byCode.get(x.metadata.code) ?? []), x]);
+  const paired = [...byCode.values()].filter((list) => list.length === 2 && list.every((x) => subOf.get(x._id)?.isCompleted));
+
+  const p1 = paired.filter(([a, b]) => indexes(a) !== indexes(b)).map(([a]) => a.metadata.code);
+  check('P1', 'Each paired code saw the same scenarios (pool positions) in both sessions (REQ-420.23)', 'none', firstBad(p1));
+  const perIndex = new Array(groups[0].totalScenarios).fill(0);
+  for (const list of paired) for (const id of list[0].scenarioIds) perIndex[poolOf.get(String(id))]++;
+  const under = perIndex.map((n, i) => [i, n]).filter(([, n]) => n < STUDY.targetSizePerScenario).map(([i, n]) => `#${i}: ${n}/${STUDY.targetSizePerScenario}`);
+  check('P2', `Every scenario has ≥ target paired people after adding the suggested codes (${under.length}/${perIndex.length} short) (REQ-420.24, .27, .29)`, 'none', firstBad(under));
+  const once = holders.filter((h) => h.once).length;
+  check('P3', 'Panel: paired / lapsed = what the code holders did (REQ-420.29)', `${paired.length}/${once}`, `${state1.stats.paired}/${state1.stats.lapsed}`);
+  check('P3', 'Progress ≥ 100% and both sessions completed (REQ-420.37)', true, state1.stats.progress >= 100 && groups.every((x) => x.status === 'completed'));
+  const p4 = sessions.filter((x) => { const sub = subOf.get(x._id); return !sub?.isCompleted || sub.registrationCode !== formatCode(x.metadata.code); }).map((x) => x.metadata.code);
+  check('P4', 'Every visit completed without sending a code, and carries its code (REQ-420.32)', 'none', firstBad(p4));
+  const p5 = holders.filter((h) => !h.once).map((h) => h.code).filter((code) => {
+    const list = byCode.get(code.replace('-', '')) ?? [];
+    return list.length !== 2 || new Set(list.map((x) => x.metadata.visit)).size !== 2;
+  });
+  check('P5', 'Returning holders: one visit-1 and one visit-2 session each, whichever session came first (REQ-420.13)', 'none', firstBad(p5));
+
+  const files = await exportCsvs(pair.groupIds[0], token, 'paired-');
+  const sessionById = new Map(sessions.map((x) => [x._id, x]));
+  const p6 = files['research.csv'].rows.filter((r) => {
+    const session = sessionById.get(r['Session ID']);
+    return r.Visit !== String(session?.metadata.visit) || r['Visit Started At'] !== session?.createdAt.toISOString() || r['Pool Index'] !== String(poolOf.get(r['Scenario ID']));
+  }).map((r) => `${r['Session ID']}/${r['Scenario ID']}: visit ${r.Visit}, pool ${r['Pool Index']}`);
+  check('P6', `Research CSV (國國): Visit, Visit Started At and Pool Index match the DB on all ${files['research.csv'].rows.length} rows (REQ-420.36)`, 'none', firstBad(p6));
+  const p6b = files['payments.csv'].rows.filter((r) => {
+    const session = sessions.find((x) => String(subOf.get(x._id)?._id) === r['Submission ID']);
+    return r.Visit !== String(session?.metadata.visit) || r['Pool Indexes'].split(';').map(Number).sort((a, b) => a - b).join(',') !== (session ? indexes(session) : '');
+  }).map((r) => r['Submission ID']);
+  check('P6', `Ledger (國國): Visit and Pool Indexes match the DB on all ${files['payments.csv'].rows.length} rows (REQ-420.36)`, 'none', firstBad(p6b));
+
+  observe('Paired: codes', `${initialCodes} at creation + ${added.join(' + ') || '0'} added = ${state1.stats.total}; ${holders.length} holders, ${once} came once (lapsed)`);
+  observe('Paired: people per scenario min / median / max', `${Math.min(...perIndex)} / ${median(perIndex)} / ${Math.max(...perIndex)} (target ${STUDY.targetSizePerScenario}); progress ${round(state1.stats.progress, 1)}%`);
+}
+
 async function writeReport(meta) {
   const cell = (v) => String(typeof v === 'string' ? v : JSON.stringify(v)).replace(/\|/g, '\\|').replace(/\n/g, ' ');
   const failed = results.filter((r) => !r.pass);
@@ -350,7 +456,7 @@ async function writeReport(meta) {
     '|---|---|---|---|---|',
     ...results.map((r) => `| ${r.id} | ${r.note ? 'ℹ' : r.pass ? '✓' : '✗'} | ${cell(r.label)} | ${cell(r.expected)} | ${cell(r.actual)} |`),
     '',
-    'Files: `research.csv` and `payments.csv` (exported from the admin page), `ground-truth.json` (what each participant sent), `server.log`.',
+    'Files: `research.csv` and `payments.csv` (exported from the admin page), `paired-research.csv` and `paired-payments.csv` (the paired study\'s 國國 session), `ground-truth.json` (what each participant sent), `server.log`.',
   ];
   await fs.writeFile(path.join(OUT_DIR, 'report.md'), lines.join('\n') + '\n');
   return failed.length === 0;
@@ -394,6 +500,7 @@ async function main() {
 
     const files = await exportCsvs(g.groupId, token);
     await runChecks({ db: conn.db, groupId: g.groupId, truths, full, csv: files['research.csv'], ledger: files['payments.csv'] });
+    await pairedStudy({ db: conn.db, admin, token, initialCodes: g.estimatedSessions });
     passed = await writeReport({ groupId: g.groupId });
   } finally {
     server.kill();

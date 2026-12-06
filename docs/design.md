@@ -3793,3 +3793,117 @@ ponytail: one count query per listed group; one aggregation over all groups if t
 The full page load stops the 5-second submission polling. After login the admin lands on `/admin/setup`.
 
 ponytail: detected on the first guarded request, not when the page opens; check the token's `exp` in `ProtectedRoute` if that is too late.
+
+## Phase 68 — Paired sessions and registration codes (REQ-420)
+
+Source: `docs/prd-paired-sessions.md` (P-*n* = REQ-420.*n*). Every new rule is behind "this group has a `pairId`"; a group without one behaves exactly as before.
+
+### Data model
+
+| Item | Content |
+|---|---|
+| `Pair` (new, `backend/models/Pair.js`) | `_id` uuid, `name`, `party` `'KMT'`/`'DPP'`, `groupIds` [same-party session, cross-party session], `returnWindowDays` (default 14) |
+| `Code` (new, same file) | `_id` = the normalized code, `pairId`, `createdAt`. No status: status is always derived from sessions and submissions |
+| `CodeAttempt` (new, same file) | `at` (TTL index, 90 days — REQ-420.21), `codeEntered`, `participantId`, `groupId`, `reason`. No IP (REQ-420.20) |
+| `SessionGroup.pairId` | `null` for every non-paired group |
+| `Scenario.poolIndex` | `blockStart + scenario.id`: the scenario's place in the design (its k-block's start + its id within the block). Equal `poolIndex` = same edges and states in both sessions of a pair (REQ-420.23, .36). Not the insertion position: `generateDesignMatrix` shuffles each block's rows, so the PRD's "same loop, same order" did not hold — found by the unit test, fixed 2026-12-06. Also set on new non-paired groups (unused there) |
+| `Session.metadata.code` / `.visit` / `.deviceIds` | normalized code, 1 or 2, every device that created or resumed this session (binding, REQ-420.16). `metadata.participantId` = the first device, so the existing same-device lookup keeps working |
+| Index on `Session` | unique `{ groupId, 'metadata.code' }` with `partialFilterExpression: { 'metadata.code': { $type: 'string' } }`: a double click cannot create two sessions for one code; sessions without a code are outside the index (a plain or sparse compound index would treat them as `null` and collide — the same trap as the known `new-data-model.test.js` failure) |
+| `Submission` | no new field. `registrationCode` is written as `XXXX-XXXX` when a paired submission is created |
+
+### Shared helpers (`utils/pairCodes.js`, used by backend and client)
+
+- `normalizeCode(s)` = upper-case, remove spaces and `-` (REQ-420.7). `formatCode(c)` = `XXXX-XXXX`.
+- `CODE_ALPHABET` = `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (31 symbols, no `0 O 1 I L`).
+- `CODE_MESSAGES[status]`, `CODE_CONTACT`, `CODE_OK` = statuses that may continue.
+- `PARTY_LETTER` 國/民 and `pairLabel(focal, opponent)` → 「國民」.
+
+### Code status (one function, `codeStatus`, used by `checkCode` and `startMixedSession`)
+
+Checked in this order; the first match wins:
+
+| # | Condition | Status | Continue |
+|---|---|---|---|
+| 0 | no valid Turnstile cookie | error `Turnstile verification required…` (not logged: logging unverified requests would let a bot fill the log) | — |
+| 1 | code unknown, or its `pairId` ≠ this group's pair | `INVALID` (REQ-420.12: one status for both) | no |
+| 2 | a session of this group lists this device in `deviceIds` with another code | `DEVICE_USED` | no |
+| 3 | a submission of this code (either session) is invalid | `VOIDED` | no |
+| 4 | this session's submission is completed | `DONE` | no |
+| 5 | this session exists | `RESUME` | yes |
+| 6 | the other session exists, not completed | `OTHER_IN_PROGRESS` | no |
+| 7 | the other session is completed | `SECOND` | yes |
+| 8 | otherwise | `FIRST` | yes |
+
+"Exists" = a `Session` with `{ groupId, metadata.code }`; "completed" = its submission has `isCompleted`. Every refused status is written to `CodeAttempt` with `reason` = status (REQ-420.19).
+
+### Pair state (`pairState(pair)`, recomputed on every call — PRD 6.2)
+
+Loads the pair's coded sessions, their submissions, the visit-1 sessions' scenario `poolIndex`es and the codes. Per code:
+
+- per session: `not_started` / `in_progress` / `completed` / `voided` (submission invalid), with `completedAt`;
+- `paired` = completed and valid in both; `voided` = any submission invalid;
+- anchor = visit-1 `completedAt`, else visit-1 session `createdAt`; `lapsed` = not paired, not voided, `now − anchor > returnWindowDays` (REQ-420.26);
+- **counted** = not voided and (paired or not lapsed) → its visit-1 `poolIndex`es each add 1 to `expected[poolIndex]` (REQ-420.22, .27).
+
+Stats (REQ-420.29, .37): `paired`, `waiting` (used, not paired, not lapsed, not voided), `lapsed`, `voided`, `unused` (no session), `suggested = max(0, ⌈Σ max(0, target − expected[i]) / perSession⌉ − unused)`, `progress = paired × perSession × 100 / (totalScenarios × target)`.
+
+ponytail: recomputed from all of the pair's sessions on each start and each admin load (hundreds of rows); keep a counter if it gets slow.
+
+### API (`typeDefs.js`, `resolvers.js`)
+
+| Operation | Guard | Behaviour |
+|---|---|---|
+| `createPair(input: PairInput!): PairResult!` | admin | Validates like `createMixedGroup`; creates the `Pair`, two groups (`<name>・國國` / `<name>・國民`, focal KMT1 or DPP3, partner KMT2 / DPP4 or DPP4 / KMT2), each pool via the shared `createGroupWithPool` (also used by `createMixedGroup`), then `codeCount` codes. Returns `{ pairId, groupIds }` |
+| `addCodes(pairId, count)` | admin | 1–5000 new codes; generator `crypto.randomInt` over the alphabet, existing `_id`s skipped and re-drawn |
+| `setReturnWindow(pairId, days)` | admin | 1–365 |
+| `checkCode(groupId, code, participantId): String!` | Turnstile | the status; a mutation because refusals are logged |
+| `startMixedSession(groupId, participantId, code)` | Turnstile | Non-paired group: unchanged. Paired: runs `codeStatus` again (REQ-420.14); refused → log + `CODE_REJECTED:<status>`. `RESUME` → `$addToSet deviceIds`. `FIRST` → `pickLeastExpected` (sort by `expected[poolIndex]`, random tie-break, take `scenariosPerSession`, shuffle). `SECOND` → this group's scenarios with the other visit's `poolIndex`es, shuffled. Creates the session with `metadata { participantId, code, visit, deviceIds: [participantId] }`; a duplicate-key error (double click) resumes the winner. No `tookPartElsewhere`, no `GROUP_FULL` (REQ-420.18) |
+| `startSurvey` | Turnstile | Paired session: resume = the session's submission whatever the device; no `tookPartElsewhere`; new submission gets `registrationCode = formatCode(code)` |
+| `completeSurvey(…, registrationCode: String, …)` | — | `registrationCode` becomes optional. Paired session: not required, never overwritten; email and questionnaire checked as before. Non-paired: still required |
+| `findUserSession` | — | Matches `metadata.participantId` or `metadata.deviceIds`. A paired session whose submission is completed or invalid is not returned, so that device goes to the welcome page and gets 「您已完成這個部分」 / 「此裝置已使用其他代碼參與」 from the code check |
+| `deleteSessionGroup` | admin | Group with `pairId`: both groups, their sessions, submissions and scenarios, the codes, the attempts, the pair (REQ-420.4) |
+| `clearDatabase` | dev only | also empties the three new collections |
+| `pairCodes(pairId): PairCodes!` | admin | `{ pair, groups[{_id,name}], codes[{ code, visits[{groupId,status,completedAt}], lapsed }], stats, attempts[] }` (attempts newest first, at most 500) |
+| `SessionGroup.pairId`, `SessionGroup.completionPercentage` | — | paired group: `stats.progress` |
+| `refreshGroupStatus` | — | paired group: both groups `completed` while `progress ≥ 100` (REQ-420.37) |
+| `toSessionGraph` | — | a paired session lists its scenarios in `scenarioIds` order (the shuffled order); others keep the current order |
+| `Scenario.poolIndex`, `SessionMetadata.visit` | — | exposed; the code itself is not exposed on `Session` (admins read it from `registrationCode` and `pairCodes`) |
+
+### Participant flow
+
+```text
+open link (?groupId&mode=mixed)
+  ├─ findUserSession finds this device's session in progress → next scenario (unchanged, REQ-420.15)
+  └─ otherwise → welcome page; group has pairId:
+       consent ☐ · code [____-____] · Turnstile (only if no valid cookie) · [驗證代碼]
+       → POST /api/turnstile/verify (if needed) → checkCode → message + 「若與您的情況不符，請聯絡研究人員」
+         FIRST / SECOND → [繼續] → intro → quiz → Turnstile gate → startMixedSession(code) → scenarios
+         RESUME         → [繼續] → startMixedSession(code) + startSurvey → next unanswered scenario
+                          (all answered → outro step 2); no intro (REQ-420.15)
+         refused        → no [繼續]; the participant may correct the code and check again
+  scenarios → outro step 2 (debrief) → 3 (Q1–Q8) → 4 (email) → 5; step 1 is skipped (REQ-420.32)
+```
+
+- The code waits in `sessionStorage` (`survey_pair_code`, beside the consent) until `startMixedSession`.
+- `CODE_REJECTED:<status>` at the end of the intro (the code changed state meanwhile) → a gate page with that status's message and the contact line.
+- The group fetched on arrival tells `App.tsx` the link is paired; then `participatedElsewhere` and the completed-group gate are skipped (REQ-420.18).
+- `SurveyView`: paired session → the last scenario leads to `/survey/outro/2`, and `/survey/outro/1` renders step 2. `SurveyOutro` does not ask for the code before 送出.
+- Turnstile widget: `components/TurnstileWidget.tsx`, extracted from `SurveyView` (script loading, render, `onToken`, `onError`); used by the intro gate and the welcome page. Remounting it (`key`) resets it.
+
+### Admin
+
+- **Setup (`SetupPanel.tsx`)**: mode switch「Single」/「Paired」. Paired: the Focal buttons become「Participant party」, the partner buttons are replaced by「Creates 國國 + 國民」(or 民民 + 民國), and two inputs appear: Codes (default = estimated participants) and Return window (days, default 14). Est. cost = codes × 2 × NT$ 0–300 (REQ-420.37). Launch → confirm → `createPair` → the same-party session's page.
+- **List (`GroupsTable.tsx`)**: a「配對 國國」badge under the name. Delete names both sessions and removes both rows.
+- **Session page (`GroupDetailView.tsx`)**, paired group:
+  - `PairCodesPanel` (new component, the same on both pages; display only — the page's 5-second poll fetches `pairCodes` with the submissions and passes it in; the CSV helpers moved to `utils/csv.ts` so the panel and the page share them): both public links; stats paired / waiting / lapsed / unused / suggested, progress %, est. cost; Add [N = suggested] codes; Download codes CSV (Code, per session status + completed at, Lapsed); Return window [days] Save; code table; failed attempts (time, code entered, device, session, reason).
+  - Submission table: a「Code」column (`registrationCode`).
+  - Research CSV: + `Visit`, `Visit Started At` (session `createdAt`), `Pool Index`. Payment ledger: + `Visit`, `Visit Started At`, `Pool Indexes` (the visit's indexes, `;`-separated). Non-paired exports are unchanged.
+  - Budget line under Actual Payout: codes × NT$ 300 for this session.
+  - Delete names both sessions.
+
+### Tests
+
+- Unit, `backend/__tests__/paired-sessions.test.js` (in-memory MongoDB): every status of the table above; binding per session × device; same device takes the second session; second visit = same `poolIndex`es; least-expected assignment; lapsed and voided scenarios reassigned first; resume on another device reuses the submission; `completeSurvey` without a code; non-coded sessions do not collide on the partial index; code format and uniqueness; attempts logged and TTL index; pair deletion; stats and suggestion.
+- E2E, `scripts/e2e/full-flow.mjs` step 13 `paired` (edge cases EC-16…EC-19, roadmap stage「Paired sessions」): create a pair in the UI, download codes; wrong code (EC-16); first visit (no outro code step); second visit on another device, leave halfway, resume on a third device by code with no intro (EC-17); same device: same code → DONE, other code → DEVICE_USED (EC-18); admin panel, code column, both CSVs; delete one session from the list → the whole pair is gone (EC-19). Three new device profiles P1–P3 (own timezones, so their fingerprints differ).
+- Simulation, `npm run sim:data` checks P1–P6: a paired study whose code holders take both sessions in either order on two devices; 20% come once. "Time passes" by moving their completion 15 days back in the DB (the window's minimum is 1 day, too long to wait), so they lapse; codes are added as suggested until the suggestion is 0. Checks: same pool positions in both visits, every scenario ≥ target paired people, panel figures, progress ≥ 100% and both sessions completed, every visit carries its code without sending one, the 國國 session's CSV and ledger columns against the DB.
+- Welcome page:「驗證代碼」stays disabled until the Turnstile widget has a token (instead of an error after the click); the e2e waits on that.

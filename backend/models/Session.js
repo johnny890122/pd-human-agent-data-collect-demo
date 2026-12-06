@@ -31,7 +31,11 @@ const sessionSchema = new mongoose.Schema(
         enum: ['manual', 'batch', 'mixed', null],
         required: false,
         default: null
-      }
+      },
+      // REQ-420 (paired sessions only): normalized code, 1st/2nd visit, every device that created or resumed it
+      code: { type: String, required: false, default: undefined },
+      visit: { type: Number, required: false, default: undefined },
+      deviceIds: { type: [String], required: false, default: undefined },
     },
   },
   { 
@@ -52,6 +56,13 @@ sessionSchema.virtual('scenarios', {
 sessionSchema.index({ groupId: 1 });
 sessionSchema.index({ 'metadata.participantId': 1 });
 sessionSchema.index({ createdAt: -1 });
+// REQ-420: one session per code per group. Partial, so sessions without a code are not in it at all
+// (a plain or sparse compound index would index them as null and collide).
+sessionSchema.index(
+  { groupId: 1, 'metadata.code': 1 },
+  { unique: true, partialFilterExpression: { 'metadata.code': { $type: 'string' } } }
+);
+sessionSchema.index({ groupId: 1, 'metadata.deviceIds': 1 });
 
 // 確保虛擬欄位在 JSON 轉換時包含
 sessionSchema.set('toJSON', { virtuals: true });

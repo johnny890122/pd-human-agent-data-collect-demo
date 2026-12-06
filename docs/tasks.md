@@ -3447,3 +3447,77 @@ saveSession(currentId, submission._id, path);
 - Prod v46 logs: `submissionsByGroup` answered `Unauthorized`; last successful admin login 11/26 12:50 UTC.
 - The new test failed before the fix and passes after. Unit: 73 pass, the 3 known `new-data-model.test.js` failures.
 - `npm run test:e2e` PASS on PC and phone (`test-results/e2e/20261130_214235/`).
+
+## Phase 68: Paired Sessions and Registration Codes (REQ-420)
+
+**Status**: ✅ Implemented and verified 2026-12-06 (TASK-6815 waits on the IRB and the PI)
+
+- [x] **TASK-6801**: Requirements REQ-420 (= PRD P-01…P-37), Open Questions #14–#18; design Phase 68
+- [x] **TASK-6802**: Models: `Pair` / `Code` / `CodeAttempt` (TTL); `SessionGroup.pairId`, `Scenario.poolIndex`, `Session.metadata.code/visit/deviceIds` + partial unique index [REQ-420.5, .16, .19, .21]
+- [x] **TASK-6803**: `utils/pairCodes.js`: normalize, format, alphabet, messages, labels [REQ-420.5, .7, .11]
+- [x] **TASK-6804**: Resolvers: `createGroupWithPool` (shared with `createMixedGroup`), `createPair`, `addCodes`, `setReturnWindow`, `pairCodes` [REQ-420.1, .2, .6, .25, .29, .34]
+- [x] **TASK-6805**: Resolvers: `codeStatus`, `checkCode`, attempt log [REQ-420.10–.13, .19]
+- [x] **TASK-6806**: Resolvers: `startMixedSession` paired path (re-check, bind, least-expected / same scenarios), `startSurvey`, `completeSurvey`, `findUserSession`, `toSessionGraph` order [REQ-420.14–.18, .22–.28, .32]
+- [x] **TASK-6807**: Resolvers: pair deletion, `clearDatabase`, `completionPercentage` / `refreshGroupStatus` for pairs [REQ-420.4, .37]
+- [x] **TASK-6808**: Unit tests `backend/__tests__/paired-sessions.test.js` (28)
+- [x] **TASK-6809**: Client API and types (`graphqlClient.ts`, `types.ts`, `consent.ts`)
+- [x] **TASK-6810**: `TurnstileWidget.tsx` extracted from `SurveyView`; welcome page code check; `App.tsx` paired entry, resume and refusal gate; outro without the code step [REQ-420.9–.15, .30–.32]
+- [x] **TASK-6811**: Admin: paired setup, list badge, `PairCodesPanel`, code column, CSV columns, budget, pair delete [REQ-420.1–.4, .6, .29, .34–.37]
+- [x] **TASK-6812**: E2E step 13 `paired` in `full-flow.mjs` (EC-16…EC-19); `npm run test:e2e`
+- [x] **TASK-6813**: `npm run sim:data` paired study with dropouts (checks P1–P6)
+- [x] **TASK-6814**: Verify every REQ-420.*n* (table below); update `testing-guide.md`
+- [ ] **TASK-6815** (later, not code): IRB amendment and re-shot screenshots (`npm run irb:shots`) — PRD §9; PI answers to Open Questions #14–#18
+
+**Implementation notes**
+
+- `poolIndex` = k-block start + `scenario.id`, not the insertion position: `generateDesignMatrix` shuffles each block's rows, so the PRD's "same loop, same order" assumption failed in the first unit test run. Insertion order is unchanged, so single sessions behave as before.
+- Code status is recomputed from sessions and submissions on every call (no stored counters); `pairState` does the same for the admin figures. `ponytail:` fine for hundreds of codes; keep counters if it gets slow.
+- A Turnstile failure in `checkCode` is not logged, so a bot cannot fill the attempt log. The welcome page's「驗證代碼」stays disabled until the widget has a token.
+- A finished paired session is not resumed by device (`findUserSession` returns null), so the same device reaches the welcome page and sees DONE / DEVICE_USED instead of the generic「無法參與實驗」.
+- Resume on another device starts straight from the welcome page (no intro), so App's hydrate step cannot clear the session on `/survey/welcome`.
+- CSV helpers moved from `GroupDetailView.tsx` to `utils/csv.ts` (shared with the codes panel).
+- Known, not from this phase: the single-session sim check D8 (dropouts count toward a single session's target) failed in every earlier sim run (2026-11-17…19). Paired sessions avoid the problem for their own target: single visits do not count (REQ-420.24, sim P2).
+
+**Verification (2026-12-06)** — Unit = `paired-sessions.test.js`; E2E = `full-flow.mjs` step 13 (PC and phone); Sim = `npm run sim:data` P1–P6; Inspection = read in the code, no runtime check.
+
+| REQ | Requirement (short) | Evidence | Result |
+| --- | --- | --- | --- |
+| 420.1 | Paired setup: party, Mixed parameters once, codes, return window | E2E: setup page in paired mode, pair of 2 sessions saved; Unit「creates both sessions…」 | ✓ |
+| 420.2 | One action creates both sessions, same parameters, own links | Unit「creates both sessions…」; E2E: both links on the panel | ✓ |
+| 420.3 | List marks the two sessions of a pair | E2E: badges 配對 國國 / 配對 國民 | ✓ |
+| 420.4 | Deleting either deletes the whole pair | Unit「deletes the whole pair from either session」; E2E EC-19 (delete from the list: 7 collections empty) | ✓ |
+| 420.5 | 8 of 31 symbols, XXXX-XXXX, unique | Unit「creates both sessions…」; E2E: codes CSV shape and = DB | ✓ |
+| 420.6 | One list per pair, CSV download, add N | E2E: Download Codes; Sim: `addCodes` each round; Unit「is admin-only…」 | ✓ |
+| 420.7 | Case, spaces, hyphens ignored | Unit「ignores case, spaces and hyphens」; E2E: lower case + space accepted | ✓ |
+| 420.8 | Invalid submission voids the code; the other completed one stays | Unit「VOIDED in both sessions…」 | ✓ |
+| 420.9 | Code on the welcome page; 繼續 only after a passing check | E2E: code field shown, 繼續 disabled until FIRST/SECOND/RESUME | ✓ |
+| 420.10 | Turnstile before the code check | Unit「needs Turnstile first, and logs nothing without it」; E2E: 驗證代碼 waits for the widget token | ✓ |
+| 420.11 | Eight messages + contact line | Unit status walk (all 8); E2E: INVALID, FIRST, SECOND, RESUME, DONE, DEVICE_USED shown on the page | ✓ |
+| 420.12 | Unknown and other-pair codes: same message | Unit「says INVALID for an unknown code and for a code of another pair…」 | ✓ |
+| 420.13 | Either session first, not while the other is in progress | Unit status walk (OTHER_IN_PROGRESS); Sim P5 (random order) | ✓ |
+| 420.14 | Server re-checks when the first scenario is entered | Unit「re-checks when the first scenario is entered…」 | ✓ |
+| 420.15 | Resume by code on another device | Unit「continues the same session and submission on another device」; E2E EC-17 (third device, scenario 3, no intro, one submission) | ✓ |
+| 420.16 | Binding per session × device, at the first scenario | Unit「binds a device to one code per session…」; E2E: visit 1 session lists its device | ✓ |
+| 420.17 | Bound device + other code refused; other session unaffected | Unit「binds a device…」; E2E EC-18 DEVICE_USED, nothing created | ✓ |
+| 420.18 | No one-device-one-link, no group-full | Unit「lets the same device take the second session…」,「…keeps taking codes」 | ✓ |
+| 420.19 | Every refusal logged (time, code, device, session, reason) | Unit「says INVALID…logs both」,「re-checks…logging」; E2E: INVALID logged, panel count = DB | ✓ |
+| 420.20 | No IP limit, no IP stored | Inspection: `CodeAttempt` has no IP field; no rate limiter added | ✓ |
+| 420.21 | Attempts deleted after 90 days | Unit「expires attempt records after 90 days」(TTL index) | ✓ |
+| 420.22 | First visit: fewest expected pairs | Unit「assigns the scenarios with the fewest expected pairs first」; Sim P2 | ✓ |
+| 420.23 | Second visit: same scenarios, new order | Unit「gives the second visit the same scenarios in a new order」; E2E EC-17; Sim P1 | ✓ |
+| 420.24 | Target per scenario; single visits do not count | Unit「counts paired, waiting…」; Sim P2 counts paired people only. The value 5 is the admin's target setting (Open Question #14) | ✓ |
+| 420.25 | Return window per pair, editable | Unit lapse test changes the window; Inspection: panel Save → `setReturnWindow` | ✓ |
+| 420.26 | Lapse from the first completion, or first start if unfinished | Unit「reassigns a lapsed code's scenarios first…」,「a first visit still unfinished lapses from its start」 | ✓ |
+| 420.27 | Lapsed / voided leave the count | Unit lapse and void reassignment tests; Sim P2 + P3 | ✓ |
+| 420.28 | A lapsed code may still return | Unit「…the lapsed code may still return」 | ✓ |
+| 420.29 | Paired / waiting / lapsed / unused / suggested | Unit「counts paired…」,「suggests codes once…」; E2E panel 1 paired / 2 unused; Sim P3, rounds until suggested = 0 | ✓ |
+| 420.30 | One public link per session | E2E: one link per session of the pair (2 per party, 4 in all) | ✓ |
+| 420.31 | Second visit is the full flow | E2E: visit 2 goes through consent, intro, quiz, Turnstile, scenarios, debrief, Q1–Q8, email | ✓ |
+| 420.32 | No outro code step | Unit「writes the code when the submission starts…」; E2E: last scenario → outro 2, code recorded; Sim P4 | ✓ |
+| 420.33 | Each visit drawn and paid on its own | Inspection: each visit is its own submission with its own `drawRealisedRound` (REQ-408); E2E/Sim: one ledger row per completed visit | ✓ |
+| 420.34 | Same codes panel on both pages | E2E: panel on the 國民 page (figures, Download Codes, attempts); Inspection: same component on both | ✓ |
+| 420.35 | Code column in the submission list | E2E: code shown in the table | ✓ |
+| 420.36 | CSV + ledger: Visit, Visit Started At, Pool Index(es) | E2E: headers and values; Sim P6 (every row vs DB); Unit poolIndex equality | ✓ |
+| 420.37 | Cost = codes × 2 × range; progress / completed from paired codes | E2E: setup cost, budget line; Unit「marks both sessions completed by paired codes…」; Sim P3 | ✓ |
+
+Runs 2026-12-06: unit 101 pass, 3 known failures (`new-data-model.test.js` batch / full-gate, unchanged from before); `vite build` ✓; `npm run test:e2e` PASSED on PC and phone (`test-results/e2e/20261206_133209/`, 0 failed checks, EC-1…EC-19); `npm run sim:data` P1–P6 all ✓ (`test-results/sim/20261206_133711/`: 33 codes + 10 + 3 + 1 added, 10 holders came once and lapsed, every scenario ≥ target paired). The run is marked FAILED only by the known single-session D8 (see notes).

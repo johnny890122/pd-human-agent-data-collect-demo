@@ -3,14 +3,16 @@ import { SubmissionModel } from '../models/Submission.js';
 import { ScenarioModel } from '../models/Scenario.js';
 import { SessionModel } from '../models/Session.js';
 import { SessionGroupModel } from '../models/SessionGroup.js';
+import { PairModel, CodeModel, CodeAttemptModel } from '../models/Pair.js';
 import GraphQLJSON from 'graphql-type-json';
-import { randomUUID } from 'crypto';
+import { randomUUID, randomInt } from 'crypto';
 import { generateEdgeCombinations } from '../../utils/combinations.js';
 import { generateDesignMatrix } from '../../utils/mathBackend.js';
 import { balancedSelect } from '../../utils/scenarioSelection.js';
 import { payoffPoints, totalPayoutNtd } from '../../utils/payment.js';
 import { questionnaireError } from '../../utils/questionnaire.js';
 import { deviceTypeOf } from '../../utils/device.js';
+import { CODE_ALPHABET, CODE_LENGTH, CODE_OK, PAIR_NODES, formatCode, normalizeCode, pairLabel } from '../../utils/pairCodes.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const iso = (d) => (d instanceof Date ? d.toISOString() : d ?? null);
@@ -54,6 +56,7 @@ async function toScenarioGraph(doc) {
     activeEdgeIds: doc.activeEdgeIds || [],
     edgeStates: doc.edgeStates || {},
     scenarioIndex: doc.scenarioIndex,
+    poolIndex: doc.poolIndex ?? null,
     groupId: doc.groupId || null,
     targetSize: doc.targetSize || 0,
     responseCount: doc.responseCount || 0,
@@ -71,7 +74,8 @@ async function toSessionGraph(doc, populateScenarios = true) {
   let scenarios = [];
   if (populateScenarios && doc.scenarioIds && doc.scenarioIds.length > 0) {
     const scenarioDocs = await ScenarioModel.find({ _id: { $in: doc.scenarioIds } }).lean();
-    scenarios = await Promise.all(scenarioDocs.map(s => toScenarioGraph(s)));
+    // REQ-420.23: a paired session shows its own (shuffled) order; others keep the order they always had
+    scenarios = await Promise.all((doc.metadata?.code ? inOrder(scenarioDocs, doc.scenarioIds) : scenarioDocs).map(s => toScenarioGraph(s)));
   }
   
   const submissionCount = await SubmissionModel.countDocuments({
@@ -111,6 +115,14 @@ async function toSessionGraph(doc, populateScenarios = true) {
 async function refreshGroupStatus(groupId) {
   if (!groupId) return;
   const group = await SessionGroupModel.findById(groupId).lean();
+  // REQ-420.37: a pair is completed by paired codes, for both of its sessions
+  if (group?.pairId) {
+    const pair = await PairModel.findById(group.pairId).lean();
+    if (!pair) return;
+    const status = (await pairState(pair)).stats.progress >= 100 ? 'completed' : 'active';
+    await SessionGroupModel.updateMany({ _id: { $in: pair.groupIds } }, { $set: { status } });
+    return;
+  }
   const target = group?.config?.targetSizePerScenario;
   if (!target) return;
   const below = await ScenarioModel.countDocuments({ groupId, responseCount: { $lt: target } });
@@ -140,6 +152,7 @@ function toGroupGraph(doc) {
     totalScenarios: doc.totalScenarios || 0,
     mode,
     status: doc.status || 'active',
+    pairId: doc.pairId ?? null,
     createdAt: (doc.createdAt instanceof Date) ? doc.createdAt.toISOString() : null,
     updatedAt: (doc.updatedAt instanceof Date) ? doc.updatedAt.toISOString() : null,
   };
@@ -173,6 +186,225 @@ function toSubmissionGraph(doc) {
   };
 }
 
+const inOrder = (docs, ids) => {
+  const byId = new Map(docs.map((d) => [String(d._id), d]));
+  return ids.map((id) => byId.get(String(id))).filter(Boolean);
+};
+
+const shuffle = (items) => {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+};
+
+function validateMixedConfig({ maxK, scenariosPerSession, targetSizePerScenario }) {
+  if (!maxK || maxK < 1 || maxK > 12) throw new Error('maxK must be between 1 and 12');
+  if (!scenariosPerSession || scenariosPerSession < 1) throw new Error('scenariosPerSession must be at least 1');
+  if (!targetSizePerScenario || targetSizePerScenario < 1) throw new Error('targetSizePerScenario must be at least 1');
+}
+
+/** The Mixed group and its scenario pool: every edge combination k = 1..maxK × its design matrix. */
+async function createGroupWithPool({ name, description, config, pairId = null }) {
+  const { maxK, focalNode, opponentNode, targetSizePerScenario } = config;
+  const groupId = randomUUID();
+  await SessionGroupModel.create({
+    _id: groupId,
+    name,
+    description: description || null,
+    config: { ...config, sampleSize: 1 }, // Mixed mode: 每個 session 一個參與者
+    totalSessions: 0, // 動態創建，初始為 0
+    totalScenarios: 0,
+    pairId,
+  });
+
+  const baseEdges = [
+    'KMT1-KMT2', 'KMT1-DPP3', 'KMT1-DPP4', 'KMT2-KMT1', 'KMT2-DPP3', 'KMT2-DPP4',
+    'DPP3-KMT1', 'DPP3-KMT2', 'DPP3-DPP4', 'DPP4-KMT1', 'DPP4-KMT2', 'DPP4-DPP3',
+  ].map((id) => ({ id }));
+  // 移除從 focal node 向外的邊 (source = focalNode)
+  const allEdges = baseEdges.filter((e) => !e.id.startsWith(focalNode + '-'));
+  const pool = [];
+  for (let k = 1; k <= maxK; k++) {
+    for (const combo of generateEdgeCombinations(allEdges, k)) {
+      const blockStart = pool.length;
+      generateDesignMatrix(combo).forEach((scenario, index) => {
+        // REQ-420.23: the matrix comes shuffled, so the index is the block start + the states' own
+        // number (scenario.id, bit j = edge j gives): equal poolIndex = same edges and states in both sessions
+        pool.push({
+          _id: randomUUID(), focalNode, opponentNode, activeEdgeIds: combo, edgeStates: scenario.edgeStates,
+          scenarioIndex: index, poolIndex: blockStart + scenario.id, groupId, targetSize: targetSizePerScenario, responseCount: 0, status: 'active',
+        });
+      });
+    }
+  }
+  await ScenarioModel.insertMany(pool);
+  await SessionGroupModel.updateOne({ _id: groupId }, { $set: { totalScenarios: pool.length } });
+  console.log(`[createGroupWithPool] ${groupId}: ${pool.length} scenarios`);
+  return { groupId, totalScenarios: pool.length };
+}
+
+// ── Paired sessions (REQ-420) ──────────────────────────────────────────────
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const newCode = () => Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
+
+/** REQ-420.5/.6: `count` new codes, unique across the system (a taken one is drawn again). */
+async function addCodesToPair(pairId, count) {
+  if (!Number.isInteger(count) || count < 1 || count > 5000) throw new Error('count must be between 1 and 5000');
+  let added = 0;
+  while (added < count) {
+    const batch = [...new Set(Array.from({ length: count - added }, newCode))];
+    const taken = new Set((await CodeModel.find({ _id: { $in: batch } }, { _id: 1 }).lean()).map((c) => c._id));
+    const fresh = batch.filter((c) => !taken.has(c));
+    await CodeModel.insertMany(fresh.map((_id) => ({ _id, pairId })));
+    added += fresh.length;
+  }
+  return added;
+}
+
+/** REQ-420.19: a refused entry, for the assistant who answers the participant. No IP (REQ-420.20). */
+const logAttempt = (groupId, codeEntered, participantId, reason) =>
+  CodeAttemptModel.create({ groupId, codeEntered: String(codeEntered ?? '').slice(0, 64), participantId: participantId || null, reason });
+
+/**
+ * REQ-420.11–13: the code's status for this session (design.md Phase 68, first match wins).
+ * Also returns the normalized code, the pair and the code's session here / in the other session.
+ */
+async function codeStatus(group, rawCode, participantId) {
+  const code = normalizeCode(rawCode);
+  const pair = await PairModel.findById(group.pairId).lean();
+  const codeDoc = code ? await CodeModel.findById(code).lean() : null;
+  if (!pair || codeDoc?.pairId !== pair._id) return { status: 'INVALID', code, pair };
+
+  const groupId = String(group._id);
+  if (participantId && await SessionModel.exists({ groupId, 'metadata.deviceIds': participantId, 'metadata.code': { $ne: code } })) {
+    return { status: 'DEVICE_USED', code, pair };
+  }
+  const sessions = await SessionModel.find({ groupId: { $in: pair.groupIds }, 'metadata.code': code }).lean();
+  const subs = await SubmissionModel.find({ sessionId: { $in: sessions.map((x) => String(x._id)) } }).lean();
+  const subOf = (session) => session && subs.find((x) => x.sessionId === String(session._id));
+  const here = sessions.find((x) => x.groupId === groupId);
+  const other = sessions.find((x) => x.groupId !== groupId);
+  let status = 'FIRST';
+  if (subs.some((x) => x.isInvalid)) status = 'VOIDED';
+  else if (subOf(here)?.isCompleted) status = 'DONE';
+  else if (here) status = 'RESUME';
+  else if (other) status = subOf(other)?.isCompleted ? 'SECOND' : 'OTHER_IN_PROGRESS';
+  return { status, code, pair, here, other };
+}
+
+/**
+ * Codes, their visits and the expected pairs per poolIndex (REQ-420.22, .26, .27, .29, .37), recomputed
+ * from the pair's sessions and submissions on every call, so invalidation, lapse and window changes apply at once.
+ * ponytail: reads all of a pair's sessions per call (hundreds); keep a counter if this gets slow.
+ */
+async function pairState(pair, now = Date.now()) {
+  const groups = await SessionGroupModel.find({ _id: { $in: pair.groupIds } }).lean();
+  const sessions = await SessionModel.find({ groupId: { $in: pair.groupIds }, 'metadata.code': { $type: 'string' } }).lean();
+  const subs = await SubmissionModel.find({ sessionId: { $in: sessions.map((x) => String(x._id)) } }).lean();
+  const firstIds = sessions.filter((x) => x.metadata.visit === 1).flatMap((x) => x.scenarioIds);
+  const poolIndexOf = new Map((await ScenarioModel.find({ _id: { $in: firstIds } }, { poolIndex: 1 }).lean()).map((x) => [String(x._id), x.poolIndex]));
+  const codes = await CodeModel.find({ pairId: pair._id }).sort({ createdAt: 1, _id: 1 }).lean();
+
+  const config = groups[0]?.config ?? {};
+  const target = config.targetSizePerScenario || 1;
+  const perSession = config.scenariosPerSession || 1;
+  const totalScenarios = groups[0]?.totalScenarios || 0;
+  const expected = new Array(totalScenarios).fill(0);
+  const sessionsOf = new Map();
+  for (const x of sessions) sessionsOf.set(x.metadata.code, [...(sessionsOf.get(x.metadata.code) ?? []), x]);
+
+  const rows = codes.map(({ _id: code, createdAt }) => {
+    const mine = sessionsOf.get(code) ?? [];
+    const subOf = (session) => session && subs.find((x) => x.sessionId === String(session._id));
+    const visits = pair.groupIds.map((groupId) => {
+      const session = mine.find((x) => x.groupId === groupId);
+      const sub = subOf(session);
+      const status = !session ? 'not_started' : sub?.isInvalid ? 'voided' : sub?.isCompleted ? 'completed' : 'in_progress';
+      return { groupId, status, visit: session?.metadata.visit ?? null, startedAt: iso(session?.createdAt), completedAt: iso(sub?.completedAt) };
+    });
+    const first = mine.find((x) => x.metadata.visit === 1);
+    const voided = visits.some((v) => v.status === 'voided');
+    const paired = visits.every((v) => v.status === 'completed');
+    // REQ-420.26: from the first completion, or from the first start while the first visit is unfinished
+    const anchor = subOf(first)?.completedAt ?? first?.createdAt;
+    const lapsed = Boolean(first) && !paired && !voided && now - new Date(anchor).getTime() > pair.returnWindowDays * DAY_MS;
+    if (first && !voided && !lapsed) {
+      for (const id of first.scenarioIds) {
+        const i = poolIndexOf.get(String(id));
+        if (i != null) expected[i]++;
+      }
+    }
+    return { code: formatCode(code), visits, paired, voided, lapsed, used: mine.length > 0, createdAt: iso(createdAt) };
+  });
+
+  const count = (keep) => rows.filter(keep).length;
+  const paired = count((r) => r.paired);
+  const unused = count((r) => !r.used);
+  const gap = expected.reduce((sum, k) => sum + Math.max(0, target - k), 0);
+  const stats = {
+    total: rows.length,
+    paired,
+    waiting: count((r) => r.used && !r.paired && !r.lapsed && !r.voided),
+    lapsed: count((r) => r.lapsed),
+    voided: count((r) => r.voided),
+    unused,
+    suggested: Math.max(0, Math.ceil(gap / perSession) - unused),
+    progress: totalScenarios ? (paired * perSession * 100) / (totalScenarios * target) : 0,
+  };
+  return { groups, rows, expected, stats };
+}
+
+async function resumePairedSession(session, participantId) {
+  // REQ-420.16: the device that continues this session binds to its code here
+  if (participantId) await SessionModel.updateOne({ _id: session._id }, { $addToSet: { 'metadata.deviceIds': participantId } });
+  const docs = await ScenarioModel.find({ _id: { $in: session.scenarioIds } }).lean();
+  return { sessionId: String(session._id), assignedScenarios: await Promise.all(inOrder(docs, session.scenarioIds).map(toScenarioGraph)) };
+}
+
+/** startMixedSession for a paired session (REQ-420.14–18, .22, .23). */
+async function startPairedSession(group, participantId, rawCode) {
+  const groupId = String(group._id);
+  const { status, code, pair, here, other } = await codeStatus(group, rawCode, participantId);
+  if (!CODE_OK.includes(status)) {
+    await logAttempt(groupId, rawCode, participantId, status);
+    throw new Error(`CODE_REJECTED:${status}`);
+  }
+  if (status === 'RESUME') return resumePairedSession(here, participantId);
+
+  const { scenariosPerSession = 20, focalNode, opponentNode } = group.config;
+  const pool = await ScenarioModel.find({ groupId, status: 'active' }).lean();
+  let picked;
+  if (status === 'SECOND') {
+    // REQ-420.23: the first visit's scenarios (same poolIndex), in a new order
+    const want = new Set((await ScenarioModel.find({ _id: { $in: other.scenarioIds } }, { poolIndex: 1 }).lean()).map((x) => x.poolIndex));
+    picked = shuffle(pool.filter((x) => want.has(x.poolIndex)));
+  } else {
+    // REQ-420.22: fewest expected pairs first, random among equals (not balancedSelect, which would
+    // send half of a replacement's scenarios to scenarios that are not short)
+    const { expected } = await pairState(pair);
+    picked = shuffle(pool.map((x) => ({ x, k: expected[x.poolIndex] ?? 0, r: Math.random() }))
+      .sort((a, b) => a.k - b.k || a.r - b.r).slice(0, scenariosPerSession).map(({ x }) => x));
+  }
+  if (picked.length === 0) throw new Error('No active scenarios available in this group');
+
+  try {
+    const session = await SessionModel.create({
+      _id: randomUUID(), scenarioIds: picked.map((x) => x._id), focalNode, opponentNode, sampleSize: 1, groupId, submissionCount: 0,
+      metadata: { participantId: participantId || null, createdFor: 'mixed', code, visit: status === 'SECOND' ? 2 : 1, deviceIds: participantId ? [participantId] : [] },
+    });
+    await SessionGroupModel.updateOne({ _id: groupId }, { $inc: { totalSessions: 1 } });
+    return { sessionId: String(session._id), assignedScenarios: await Promise.all(picked.map(toScenarioGraph)) };
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    // A double click: the other request created this code's session first — continue that one
+    return resumePairedSession(await SessionModel.findOne({ groupId, 'metadata.code': code }).lean(), participantId);
+  }
+}
+
 // ============================================================================
 // Resolvers
 // ============================================================================
@@ -196,6 +428,11 @@ export const resolvers = {
     // REQ-309: share of scenarios that reached their target. A field resolver, so it is counted only when asked for.
     // ponytail: one count query per listed group; aggregate once if the list gets slow
     completionPercentage: async (group) => {
+      // REQ-420.37: paired codes, which may exceed 100%
+      if (group.pairId) {
+        const pair = await PairModel.findById(group.pairId).lean();
+        return pair ? (await pairState(pair)).stats.progress : 0;
+      }
       const target = group.config?.targetSizePerScenario;
       if (!target || !group.totalScenarios) return 0;
       const met = await ScenarioModel.countDocuments({ groupId: group._id, responseCount: { $gte: target } });
@@ -248,10 +485,16 @@ export const resolvers = {
         return null;
       }
       
+      // REQ-420.16: a paired session also lists the devices that continued it
       const doc = await SessionModel.findOne({
         groupId,
-        'metadata.participantId': participantId,
+        $or: [{ 'metadata.participantId': participantId }, { 'metadata.deviceIds': participantId }],
       }).lean();
+      // REQ-420.15: only a paired session in progress resumes by itself; a finished or voided one goes to
+      // the welcome page, where the code check says why the device cannot continue
+      if (doc?.metadata?.code && await SubmissionModel.exists({ sessionId: String(doc._id), $or: [{ isCompleted: true }, { isInvalid: true }] })) {
+        return null;
+      }
       
       return doc ? await toSessionGraph(doc) : null;
     },
@@ -349,6 +592,27 @@ export const resolvers = {
       return docs.map(doc => toSubmissionGraph(doc));
     },
     
+    // REQ-420.34: the codes panel of both session pages
+    pairCodes: async (_, { pairId }, context) => {
+      requireAdmin(context);
+      requireDb();
+      await connectToDatabase();
+      const pair = await PairModel.findById(pairId).lean();
+      if (!pair) throw new Error('Pair not found');
+      const { groups, rows, stats } = await pairState(pair);
+      const attempts = await CodeAttemptModel.find({ groupId: { $in: pair.groupIds } }).sort({ at: -1 }).limit(500).lean();
+      return {
+        pair,
+        groups: pair.groupIds.map((id) => {
+          const g = groups.find((x) => x._id === id);
+          return { _id: id, name: g?.name ?? '', focalNode: g?.config?.focalNode ?? null, opponentNode: g?.config?.opponentNode ?? null };
+        }),
+        codes: rows,
+        stats,
+        attempts: attempts.map((a) => ({ ...a, at: iso(a.at) })),
+      };
+    },
+
     // Session replay resolver removed per REQ-413
     
   },
@@ -433,117 +697,78 @@ export const resolvers = {
       await connectToDatabase();
       
       const { maxK, scenariosPerSession, targetSizePerScenario, focalNode, opponentNode } = input;
-      
-      // 驗證參數
-      if (!maxK || maxK < 1 || maxK > 12) {
-        throw new Error('maxK must be between 1 and 12');
-      }
-      
-      if (!scenariosPerSession || scenariosPerSession < 1) {
-        throw new Error('scenariosPerSession must be at least 1');
-      }
-      
-      if (!targetSizePerScenario || targetSizePerScenario < 1) {
-        throw new Error('targetSizePerScenario must be at least 1');
-      }
-      
-      console.log(`[createMixedGroup] Creating Mixed Mode group: maxK=${maxK}, scenariosPerSession=${scenariosPerSession}, targetSize=${targetSizePerScenario}`);
-      
-      // 1. 建立 SessionGroup
-      const group = await SessionGroupModel.create({
-        _id: randomUUID(),
-        name,
-        description: description || null,
-        config: {
-          maxK,
-          scenariosPerSession,
-          targetSizePerScenario,
-          focalNode,
-          opponentNode,
-          sampleSize: 1, // Mixed mode: 每個 session 一個參與者
-        },
-        totalSessions: 0, // 動態創建，初始為 0
-        totalScenarios: 0, // 稍後更新
+      validateMixedConfig(input);
+      const { groupId, totalScenarios } = await createGroupWithPool({
+        name, description, config: { maxK, scenariosPerSession, targetSizePerScenario, focalNode, opponentNode },
       });
       
-      const groupId = String(group._id);
-      
-      // 2. 生成 scenario pool: 所有 k=1..maxK 的組合
-        const baseEdges = [
-          { id: 'KMT1-KMT2' }, { id: 'KMT1-DPP3' }, { id: 'KMT1-DPP4' },
-          { id: 'KMT2-KMT1' }, { id: 'KMT2-DPP3' }, { id: 'KMT2-DPP4' },
-          { id: 'DPP3-KMT1' }, { id: 'DPP3-KMT2' }, { id: 'DPP3-DPP4' },
-          { id: 'DPP4-KMT1' }, { id: 'DPP4-KMT2' }, { id: 'DPP4-DPP3' },
-        ];
-        
-        // 移除從 focal node 向外的邊 (source = focalNode)
-        const allEdges = baseEdges.filter(e => !e.id.startsWith(focalNode + '-'));
-      const scenariosPool = [];
-      
-      for (let k = 1; k <= maxK; k++) {
-        const combinations = generateEdgeCombinations(allEdges, k);
-        console.log(`[createMixedGroup] k=${k}: ${combinations.length} combinations`);
-        
-        for (const combo of combinations) {
-          const designMatrix = generateDesignMatrix(combo);
-          
-          for (let index = 0; index < designMatrix.length; index++) {
-            const scenario = designMatrix[index];
-            scenariosPool.push({
-              _id: randomUUID(),
-              focalNode,
-              opponentNode,
-              activeEdgeIds: combo,
-              edgeStates: scenario.edgeStates,
-              scenarioIndex: index,
-              groupId,
-              targetSize: targetSizePerScenario,
-              responseCount: 0,
-              status: 'active',
-            });
-          }
-        }
-      }
-      
-      console.log(`[createMixedGroup] Generated ${scenariosPool.length} scenarios`);
-      
-      // 3. 批量插入 scenarios
-      await ScenarioModel.insertMany(scenariosPool);
-      console.log(`[createMixedGroup] ✓ Inserted ${scenariosPool.length} Scenario documents`);
-      
-      // 4. 更新 group 統計
-      await SessionGroupModel.updateOne(
-        { _id: groupId },
-        {
-          $set: {
-            totalScenarios: scenariosPool.length
-          }
-        }
-      );
-      
-      // 5. 估算需要多少參與者
-      const estimatedSessions = Math.ceil(
-        (scenariosPool.length * targetSizePerScenario) / scenariosPerSession
-      );
-      
-      // 6. 生成 master URL
+      // 估算需要多少參與者
+      const estimatedSessions = Math.ceil((totalScenarios * targetSizePerScenario) / scenariosPerSession);
       const origin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
       const masterUrl = `${origin}/survey/welcome?groupId=${groupId}&mode=mixed`;
       
-      console.log(`[createMixedGroup] ✓ Group created: ${groupId}`);
-      console.log(`[createMixedGroup] Total scenarios: ${scenariosPool.length}`);
-      console.log(`[createMixedGroup] Estimated sessions: ${estimatedSessions}`);
-      console.log(`[createMixedGroup] Master URL: ${masterUrl}`);
-      
-      return {
-        groupId,
-        totalScenarios: scenariosPool.length,
-        estimatedSessions,
-        masterUrl,
-      };
+      return { groupId, totalScenarios, estimatedSessions, masterUrl };
+    },
+
+    // REQ-420.1/.2: both sessions of a party's pair, same parameters, plus the code list
+    createPair: async (_, { input }, context) => {
+      requireAdmin(context);
+      requireDb();
+      await connectToDatabase();
+      const { party, maxK, scenariosPerSession, targetSizePerScenario, codeCount, returnWindowDays = 14 } = input;
+      const nodes = PAIR_NODES[party];
+      if (!nodes) throw new Error('party must be KMT or DPP');
+      validateMixedConfig(input);
+      if (!Number.isInteger(codeCount) || codeCount < 1 || codeCount > 5000) throw new Error('codeCount must be between 1 and 5000');
+      if (!Number.isInteger(returnWindowDays) || returnWindowDays < 1 || returnWindowDays > 365) throw new Error('returnWindowDays must be between 1 and 365');
+
+      const name = input.name?.trim() || `${party === 'KMT' ? '國民黨' : '民進黨'}配對`;
+      const pairId = randomUUID();
+      const groupIds = [];
+      for (const opponentNode of nodes.opponents) {
+        const config = { maxK, scenariosPerSession, targetSizePerScenario, focalNode: nodes.focalNode, opponentNode };
+        const { groupId } = await createGroupWithPool({ name: `${name}・${pairLabel(nodes.focalNode, opponentNode)}`, description: input.description, config, pairId });
+        groupIds.push(groupId);
+      }
+      await PairModel.create({ _id: pairId, name, party, groupIds, returnWindowDays });
+      await addCodesToPair(pairId, codeCount);
+      return { pairId, groupIds };
+    },
+
+    addCodes: async (_, { pairId, count }, context) => {
+      requireAdmin(context);
+      requireDb();
+      await connectToDatabase();
+      if (!(await PairModel.exists({ _id: pairId }))) throw new Error('Pair not found');
+      return addCodesToPair(pairId, count);
+    },
+
+    // REQ-420.25
+    setReturnWindow: async (_, { pairId, days }, context) => {
+      requireAdmin(context);
+      requireDb();
+      await connectToDatabase();
+      if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('days must be between 1 and 365');
+      const pair = await PairModel.findByIdAndUpdate(pairId, { $set: { returnWindowDays: days } }, { new: true }).lean();
+      if (!pair) throw new Error('Pair not found');
+      return pair;
+    },
+
+    // REQ-420.9–13, .19: a mutation because a refusal is logged
+    checkCode: async (_, { groupId, code, participantId }, context) => {
+      if (!context?.isTurnstileVerified) {
+        throw new Error('Turnstile verification required before starting survey.');
+      }
+      requireDb();
+      await connectToDatabase();
+      const group = await SessionGroupModel.findById(groupId).lean();
+      if (!group?.pairId) throw new Error('NOT_PAIRED: this link takes no code');
+      const { status } = await codeStatus(group, code, participantId);
+      if (!CODE_OK.includes(status)) await logAttempt(groupId, code, participantId, status);
+      return status;
     },
     
-    startMixedSession: async (_, { groupId, participantId }, context) => {
+    startMixedSession: async (_, { groupId, participantId, code }, context) => {
       if (!context?.isTurnstileVerified) {
         throw new Error('Turnstile verification required before starting survey.');
       }
@@ -559,6 +784,9 @@ export const resolvers = {
         throw new Error('Group not found');
       }
       
+      // REQ-420: a paired session identifies the participant by code, not by device
+      if (group.pairId) return startPairedSession(group, participantId, code);
+
       const config = group.config || {};
       const scenariosPerSession = config.scenariosPerSession || 20;
       
@@ -682,16 +910,24 @@ export const resolvers = {
         throw new Error('Session is full');
       }
 
+      // REQ-420.15: a paired session's one submission continues on any device of its code
+      const code = session.metadata?.code;
+      if (code) {
+        const existing = await SubmissionModel.findOne({ sessionId });
+        if (existing) return toSubmissionGraph(existing);
+      }
+
       // REQ-313: 同一參與者不能對同一 session 重複提交 — 返回既有記錄以支援 resume
-      if (participantId) {
+      if (participantId && !code) {
         const existing = await SubmissionModel.findOne({ sessionId, participantId });
         if (existing) {
           return toSubmissionGraph(existing);
         }
       }
 
-      // REQ-313.1: also covers single-session links, which never call startMixedSession
-      if (await tookPartElsewhere(participantId, sessionId)) {
+      // REQ-313.1: also covers single-session links, which never call startMixedSession.
+      // Not for paired sessions (REQ-420.18): the same device takes both sessions of a pair.
+      if (!code && await tookPartElsewhere(participantId, sessionId)) {
         throw new Error(ALREADY_PARTICIPATED);
       }
 
@@ -706,6 +942,7 @@ export const resolvers = {
         sessionId,
         participantId: participantId || null,
         results: [],
+        registrationCode: code ? formatCode(code) : null, // REQ-420.36: joins a person's two visits
         consentedAt,
         consentVersion: consent.version.trim(),
         // REQ-418: the device that starts the submission
@@ -764,7 +1001,8 @@ export const resolvers = {
       // REQ-403: the code matches the payment to the registered participant; the email is where it is paid
       const code = registrationCode?.trim();
       const mail = email?.trim();
-      if (!code || !EMAIL_RE.test(mail ?? '')) throw new Error('INVALID_CONTACT: registration code and a valid email are required');
+      const INVALID_CONTACT = 'INVALID_CONTACT: registration code and a valid email are required';
+      if (!EMAIL_RE.test(mail ?? '')) throw new Error(INVALID_CONTACT);
 
       // REQ-416: all eight answers are required; validate them before any write
       const problem = questionnaireError(questionnaire);
@@ -772,6 +1010,11 @@ export const resolvers = {
 
       requireDb();
       await connectToDatabase();
+
+      // REQ-420.32: a paired session took its code at the start — not asked for, never overwritten
+      const sessionId = (await SubmissionModel.findById(submissionId, { sessionId: 1 }).lean())?.sessionId;
+      const paired = Boolean(sessionId && await SessionModel.exists({ _id: sessionId, 'metadata.code': { $type: 'string' } }));
+      if (!paired && !code) throw new Error(INVALID_CONTACT);
       
       // REQ-402.4 / BUG-012: a completed submission is final. The not-completed condition is part of
       // the update, so two simultaneous calls cannot both succeed (and count twice).
@@ -779,7 +1022,7 @@ export const resolvers = {
         { _id: submissionId, isCompleted: { $ne: true } },
         {
           $set: {
-            registrationCode: code,
+            ...(paired ? {} : { registrationCode: code }),
             email: mail,
             questionnaire: questionnaire.map(({ questionId, answer }) => ({ questionId, answer })),
             isCompleted: true,
@@ -963,20 +1206,31 @@ export const resolvers = {
       requireDb();
       await connectToDatabase();
       
+      // REQ-420.4: a session of a pair takes the whole pair with it
+      const group = await SessionGroupModel.findById(groupId).lean();
+      const pair = group?.pairId ? await PairModel.findById(group.pairId).lean() : null;
+      const groupIds = pair ? pair.groupIds : [groupId];
+
       // 刪除群組關聯的所有 sessions
-      const sessions = await SessionModel.find({ groupId });
+      const sessions = await SessionModel.find({ groupId: { $in: groupIds } }, { _id: 1 }).lean();
       const sessionIds = sessions.map(s => String(s._id));
       
-      await SessionModel.deleteMany({ groupId });
+      await SessionModel.deleteMany({ groupId: { $in: groupIds } });
       
       // 刪除所有關聯的 submissions
       await SubmissionModel.deleteMany({ sessionId: { $in: sessionIds } });
       
       // 刪除所有關聯的 scenarios
-      await ScenarioModel.deleteMany({ groupId });
+      await ScenarioModel.deleteMany({ groupId: { $in: groupIds } });
+
+      if (pair) {
+        await CodeModel.deleteMany({ pairId: pair._id });
+        await CodeAttemptModel.deleteMany({ groupId: { $in: groupIds } });
+        await PairModel.deleteOne({ _id: pair._id });
+      }
       
       // 刪除群組
-      const result = await SessionGroupModel.deleteOne({ _id: groupId });
+      const result = await SessionGroupModel.deleteMany({ _id: { $in: groupIds } });
       
       return result.deletedCount > 0;
     },
@@ -1043,6 +1297,9 @@ export const resolvers = {
         await ScenarioModel.deleteMany({});
         await SubmissionModel.deleteMany({});
         await SessionGroupModel.deleteMany({});
+        await PairModel.deleteMany({});
+        await CodeModel.deleteMany({});
+        await CodeAttemptModel.deleteMany({});
         return true;
       } catch (error) {
         console.error("Failed to clean database:", error);

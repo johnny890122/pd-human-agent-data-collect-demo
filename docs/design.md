@@ -4178,3 +4178,13 @@ Decided 2026-12-08 by the PI: a person who completes only one session counts. Ea
   - E2E: the Progress tooltip text and the two per-session figures against the database.
   - Simulation: D8 counts completed answers per session; new P4 (panel progress = the database, per session).
 
+## Phase 79 — E2E covers the per-session target (NFR-8.1 EC-23…EC-25)
+
+Asked for 2026-12-13: the Phase 78 rule is checked end to end, not only by unit tests and the simulation.
+
+- **Step 13 `ownTarget`** (`scripts/e2e/full-flow.mjs`), after the delete step. A throwaway 國民黨 pair「E2E own target」made through the API: max k 1 (18 scenarios), 5 per participant, **target 1**, 6 codes — small enough that four visits fill a session. Participants are API fillers (`apiParticipant`); every result is read on the admin pages (codes panel figures, session list row) and compared with the database.
+- **EC-23** — codes 1–4 complete 國國 only. Panel: paired 0 / waiting 4 / unused 2 / suggested 0, progress「國國 100% 國民 0%」; DB status `completed` / `active`; 20 answers on 18 scenarios, so two scenarios are above target and progress is still 100; the list row shows both bars; `checkCode` on the completed 國國 with an unused code → `FIRST`.
+- **EC-25** (before EC-24, so it needs no time travel and also runs remotely) — code 1 returns for 國民 (`SECOND`), then its 國國 visit is marked invalid through the API (the button is EC-22's). Panel: voided 1, paired 0; 國民 stays at 27% (5 of 18: the voided code's valid visit); 國國 = the database figure, below 100, status back to `active`. Code 5's first visit (國國) contains every pool position left without an answer in 國國; after it 國國 is 100% and `completed` again.
+- **EC-24** (local runs only) — the completion times of codes 2–5 are moved 15 days back in the database (the window is 14). Panel: lapsed 4, waiting 0, progress unchanged (國國 100%, 國民 27%), suggested 2 = ⌈13 short ÷ 5⌉ − 1 unused;「Codes to add」shows 2; adding them → 8 codes, suggested 0. Code 2 returns (`SECOND`) → paired 1, lapsed 3, 國民 55%. Code 6 (a replacement) starts with 國民: its 5 pool positions are disjoint from those 國民 already has → 國民 83%; then 國國 → paired 2, 國國 still 100%, every one of its 國國 scenarios has ≥ 2 answers. A remote run records an observation instead: the e2e writes nothing to a remote database.
+- **Helper**: `progressOf(groupId, target, total)` moves to module level (step 8 used a local copy) — completed, valid answers per scenario, capped at the target, floored like the pages.
+- **Report**: three rows in the edge-case catalogue; a roadmap stage「Each session collects its own target」(step 13).

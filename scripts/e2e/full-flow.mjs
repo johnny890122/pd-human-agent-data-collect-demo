@@ -109,6 +109,9 @@ const EDGE_CASES = [
   ['EC-20', 'The code\'s other session is still in progress', '「請先用原連結完成實驗」, cannot continue; nothing created (REQ-420.11, REQ-420.13)'],
   ['EC-21', 'A code of the other party\'s pair', '「代碼不正確…」, the same message as an unknown code (REQ-420.12)'],
   ['EC-22', 'Admin marks a completed visit invalid', 'Gone from the payment ledger; its code gets 「此代碼無法再參與」 (status VOIDED) in the other session (REQ-408.7, REQ-420.8)'],
+  ['EC-23', 'Every code holder takes only one session of a pair', 'That session reaches 100% and is completed on its own, the other stays at 0% and active; progress is capped per scenario; the panel and the session list show both; the completed session still takes a new code (REQ-420.3, .18, .24, .37)'],
+  ['EC-24', 'The code holders never come back: the return window passes', 'Lapsed; the session they completed still counts; the panel suggests the codes the other session needs; a lapsed code may still return; a replacement gets only scenarios still short (REQ-420.22, .24, .26–.29). Local runs only'],
+  ['EC-25', 'A visit of a code that completed both sessions is marked invalid', 'The code is voided; its other, valid visit still counts; the voided visit\'s session goes back to active and the next first visit gets every scenario that became short (REQ-420.8, .22, .27, .37)'],
 ];
 
 // The report's roadmap (NFR-8.2): journey stage → happy-path step → edge cases
@@ -124,6 +127,7 @@ const ROADMAP = [
   ['The 民進黨 pair', 'dppPair', []],
   ['Behind the UI (direct API)', null, ['EC-12']],
   ['Removing a pair', null, ['EC-15']],
+  ['Each session collects its own target', null, ['EC-23', 'EC-25', 'EC-24']],
 ];
 {
   const placed = ROADMAP.flatMap(([, , ids]) => ids);
@@ -438,6 +442,14 @@ const reasonsOf = (attempts) => reasonSet(Object.entries(attempts.reduce((n, a) 
 let db;
 const col = (Model) => db.collection(Model.collection.collectionName);
 const sessionsOf = (groupId) => col(SessionModel).find({ groupId }).toArray();
+/** REQ-420.24, .37: a session's progress as the pages show it — completed, valid answers per scenario, up to the target. */
+async function progressOf(groupId, target = STUDY.targetSizePerScenario, total = STUDY.expectedScenarios) {
+  const sessions = await sessionsOf(groupId);
+  const completed = new Set((await col(SubmissionModel).find({ sessionId: { $in: sessions.map((x) => x._id) }, isCompleted: true, isInvalid: { $ne: true } }).toArray()).map((x) => String(x.sessionId)));
+  const answers = new Map();
+  for (const id of sessions.filter((x) => completed.has(String(x._id))).flatMap((x) => x.scenarioIds)) answers.set(String(id), (answers.get(String(id)) ?? 0) + 1);
+  return Math.floor(([...answers.values()].reduce((sum, k) => sum + Math.min(target, k), 0) * 100) / (total * target));
+}
 
 /** GraphQL call that returns { data, error } instead of throwing. */
 async function gqlRaw(query, variables = {}, { cookie, token } = {}) {
@@ -987,15 +999,6 @@ async function journey() {
     const tile = async (name) => Number((await figure(name).innerText()).match(/\d+/)?.[0]);
     check(`Panel: 1 paired (A), 2 waiting (B, C), ${STUDY.codes - 3} unused (REQ-420.29)`, `1/2/${STUDY.codes - 3}`,
       `${await tile('Paired')}/${await tile('Waiting')}/${await tile('Unused')}`);
-    // REQ-420.24, .37: each session counts its own completed, valid answers per scenario, up to the target
-    const progressOf = async (groupId) => {
-      const sessions = await sessionsOf(groupId);
-      const completed = new Set((await col(SubmissionModel).find({ sessionId: { $in: sessions.map((x) => x._id) }, isCompleted: true, isInvalid: { $ne: true } }).toArray()).map((x) => String(x.sessionId)));
-      const answers = new Map();
-      for (const id of sessions.filter((x) => completed.has(String(x._id))).flatMap((x) => x.scenarioIds)) answers.set(String(id), (answers.get(String(id)) ?? 0) + 1);
-      const got = [...answers.values()].reduce((sum, k) => sum + Math.min(STUDY.targetSizePerScenario, k), 0);
-      return Math.floor((got * 100) / (STUDY.expectedScenarios * STUDY.targetSizePerScenario));
-    };
     const progressDb = `國國 ${await progressOf(run.groupId)}% 國民 ${await progressOf(run.otherGroupId)}%`;
     check('Panel: progress per session = the completed answers in the DB — 國國 has A and C, 國民 only A (REQ-420.37)', progressDb,
       (await figure('Progress').innerText()).replace(/\s+/g, ' ').match(/國國 \d+% 國民 \d+%/)?.[0]);
@@ -1387,6 +1390,114 @@ async function journey() {
       check(`${t.where}: the other pair's data untouched`, others, await survivorData());
       await shot(page, `delete-${t.key}-after`, `${t.where}: after confirming — success toast, both sessions of the pair are gone`);
     }
+  }, { needs: ['participantA'] });
+
+  await step('ownTarget', '13. Each session of a pair collects its own target (EC-23…EC-25)', async () => {
+    // A throwaway pair small enough that four visits fill a session: 18 scenarios, 5 per participant, target 1
+    const NAME = 'E2E own target';
+    const TOTAL = STUDY.expectedScenarios;
+    const pair = (await gql('mutation($i: PairInput!) { createPair(input: $i) { pairId groupIds } }',
+      { i: { name: NAME, party: 'KMT', maxK: 1, scenariosPerSession: STUDY.scenariosPerSession, targetSizePerScenario: 1, codeCount: 6 } }, { token: run.adminToken })).createPair;
+    const [gg, gm] = pair.groupIds; // 國國, 國民
+    const codes = (await col(CodeModel).find({ pairId: pair.pairId }).sort({ _id: 1 }).toArray()).map((c) => formatCode(c._id));
+    const device = (i) => `e2e-own-${i + 1}`;
+    const take = (groupId, i) => apiParticipant(groupId, device(i), { code: codes[i], email: `own-${i + 1}@example.com` });
+    const statusOf = async (groupId, i) => (await gql('mutation($g: ID!, $c: String!, $p: String) { checkCode(groupId: $g, code: $c, participantId: $p) }', { g: groupId, c: codes[i], p: device(i) }, PARTICIPANT)).checkCode;
+    const sessionOf = (groupId, i) => col(SessionModel).findOne({ groupId, 'metadata.code': normalizeCode(codes[i]) });
+    const positions = async (groupId, i) => poolOrder(await sessionOf(groupId, i));
+    const statuses = async () => (await Promise.all([gg, gm].map((_id) => col(SessionGroupModel).findOne({ _id })))).map((g) => g?.status).join('/');
+    const progressDb = async () => `國國 ${await progressOf(gg, 1, TOTAL)}% 國民 ${await progressOf(gm, 1, TOTAL)}%`;
+
+    const page = adminPage;
+    run.activePage = page;
+    const panel = page.getByRole('region', { name: 'Paired codes' });
+    const figure = (name) => panel.getByRole('group', { name, exact: true });
+    const tile = async (name) => Number((await figure(name).innerText()).match(/\d+/)?.[0]);
+    const figures = async (...names) => { const out = []; for (const name of names) out.push(await tile(name)); return out.join('/'); };
+    const bars = (text) => text.replace(/\s+/g, ' ').match(/國國 \d+% 國民 \d+%/)?.[0];
+    const progressShown = async () => bars(await figure('Progress').innerText());
+    const openPanel = async () => {
+      await page.goto(`${BASE_URL}/admin/view/batch/${gg}`);
+      await settle(page);
+      await panel.waitFor({ timeout: 15_000 });
+    };
+
+    ec('EC-23');
+    const first = [];
+    for (let i = 0; i < 4; i++) first.push(await take(gg, i));
+    await openPanel();
+    check('Codes 1–4 completed 國國 only. Panel: paired 0 / waiting 4 / unused 2 / suggested 0 (REQ-420.29)', '0/4/2/0', await figures('Paired', 'Waiting', 'Unused', 'Suggested'));
+    check('Panel: 國國 is full on its own, 國民 has nothing (REQ-420.24, .37)', '國國 100% 國民 0%', await progressShown());
+    check('… the same counted from the database', '國國 100% 國民 0%', await progressDb());
+    const answers = (await col(ScenarioModel).find({ groupId: gg }).toArray()).map((x) => x.responseCount);
+    check('國國 holds 20 answers on 18 scenarios — 2 above target — and progress is still 100% (capped per scenario)', '20/2',
+      `${answers.reduce((a, k) => a + k, 0)}/${answers.filter((k) => k > 1).length}`);
+    check('DB: 國國 completed, 國民 still active — each session on its own (REQ-420.37)', 'completed/active', await statuses());
+    check('The completed 國國 still takes a new code: code 5 → FIRST (REQ-420.18)', 'FIRST', await statusOf(gg, 4));
+    await shot(page, 'own-target-one-session', 'Every code holder took only 國國: 國國 100% and completed, 國民 0%; 4 waiting, nothing suggested (EC-23)');
+    await page.goto(`${BASE_URL}/admin/view/batch`);
+    await settle(page);
+    const row = page.locator('tr', { hasText: NAME });
+    await row.first().waitFor({ timeout: 15_000 });
+    check('Session list: the pair\'s row has one bar per session (REQ-420.3)', '國國 100% 國民 0%', bars(await row.first().innerText()));
+    await shot(page, 'own-target-list', 'Session list: 「E2E own target」 shows 國國 100% and 國民 0% (EC-23)');
+
+    ec('EC-25');
+    check('Code 1 comes back for 國民 → SECOND', 'SECOND', await statusOf(gm, 0));
+    await take(gm, 0);
+    // The button is EC-22's; here the admin API marks code 1's 國國 visit invalid
+    await gql('mutation($id: ID!) { invalidateSubmission(submissionId: $id, isInvalid: true) { _id } }', { id: first[0].submissionId }, { token: run.adminToken });
+    const answered = new Set((await Promise.all([1, 2, 3].map((i) => positions(gg, i)))).flat());
+    const short = [...Array(TOTAL).keys()].filter((i) => !answered.has(i));
+    await openPanel();
+    check('Panel: code 1 is voided and no longer paired (REQ-420.8)', '1/0', await figures('Voided', 'Paired'));
+    check('國民 keeps the voided code\'s valid visit — 5 of 18 = 27%; 國國 = the database (REQ-420.27)', `國國 ${await progressOf(gg, 1, TOTAL)}% 國民 27%`, await progressShown());
+    check(`國國 lost the voided answers: ${short.length} pool positions without an answer, below 100%`, true, short.length >= 3 && short.length <= 5 && (await progressOf(gg, 1, TOTAL)) < 100);
+    check('DB: 國國 is active again (REQ-420.37)', 'active/active', await statuses());
+    await shot(page, 'own-target-voided', 'Code 1\'s 國國 visit marked invalid after it completed both: voided, 國民 keeps its 27%, 國國 below 100% and active again (EC-25)');
+    await take(gg, 4);
+    const refill = await positions(gg, 4);
+    check(`Code 5's first visit gets every position that became short in 國國 (REQ-420.22)`, short.join(','), short.filter((i) => refill.includes(i)).join(','));
+    await openPanel();
+    check('國國 is full again; 國民 unchanged', '國國 100% 國民 27%', await progressShown());
+    check('DB: 國國 completed again', 'completed/active', await statuses());
+
+    ec('EC-24');
+    if (REMOTE) {
+      observe('Not run on a remote server', 'the run would have to move completion times in the remote database');
+      ec(null);
+      return;
+    }
+    // Time passes: codes 2–5 completed 國國 only; their completion moves 15 days back (the return window is 14)
+    const once = (await Promise.all([1, 2, 3, 4].map((i) => sessionOf(gg, i)))).map((x) => String(x._id));
+    await col(SubmissionModel).updateMany({ sessionId: { $in: once } }, { $set: { completedAt: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000) } });
+    await openPanel();
+    check('15 days later, codes 2–5 never came back. Panel: lapsed 4 / waiting 0 (REQ-420.26)', '4/0', await figures('Lapsed', 'Waiting'));
+    check('The 國國 they completed still counts; 國民 unchanged (REQ-420.24, .27)', '國國 100% 國民 27%', await progressShown());
+    check('Suggested: 13 positions short in 國民 → ⌈13 ÷ 5⌉ = 3 codes, minus 1 unused = 2 (REQ-420.29)', 2, await tile('Suggested'));
+    await click(panel.locator('summary', { hasText: 'Codes (' }));
+    check('「Codes to add」starts at the suggestion', '2', await page.getByLabel('Codes to add').inputValue());
+    await shot(page, 'own-target-lapsed', '15 days later: 4 lapsed, 國國 still 100%, 國民 27%, 2 codes suggested and pre-filled (EC-24)');
+    await click(button(page, 'Add Codes'));
+    await panel.getByText('8 codes').first().waitFor({ timeout: 15_000 });
+    check('After adding them: 8 codes stored, nothing more suggested', '8/0', `${await col(CodeModel).countDocuments({ pairId: pair.pairId })}/${await tile('Suggested')}`);
+    check('A lapsed code may still come back: code 2 on 國民 → SECOND (REQ-420.28)', 'SECOND', await statusOf(gm, 1));
+    await take(gm, 1);
+    const have = new Set([...await positions(gm, 0), ...await positions(gm, 1)]);
+    check('Code 6, a replacement, starts with 國民 → FIRST', 'FIRST', await statusOf(gm, 5));
+    await take(gm, 5);
+    const replacement = await positions(gm, 5);
+    check(`The replacement's first visit gets only positions 國民 does not have yet (${have.size} taken)`, '5/0', `${replacement.length}/${replacement.filter((i) => have.has(i)).length}`);
+    await take(gg, 5);
+    await openPanel();
+    check('Panel: codes 2 and 6 paired, 3 still lapsed, 1 voided', '2/3/1', await figures('Paired', 'Lapsed', 'Voided'));
+    check('國民 has 15 of 18 = 83%; 國國 stays 100% (REQ-420.37)', '國國 100% 國民 83%', await progressShown());
+    check('… the same counted from the database', '國國 100% 國民 83%', await progressDb());
+    const extra = (await col(ScenarioModel).find({ _id: { $in: (await sessionOf(gg, 5)).scenarioIds } }).toArray()).map((x) => x.responseCount);
+    check('The replacement also took 國國, which was full: each of its 5 scenarios there now has ≥ 2 answers, above target', true, extra.length === 5 && extra.every((k) => k >= 2));
+    check('DB: 國國 completed, 國民 still active', 'completed/active', await statuses());
+    await shot(page, 'own-target-topped-up', 'A lapsed code returned and a replacement took both sessions: 2 paired, 國民 83%, 國國 still 100% (EC-24)');
+    ec(null);
   }, { needs: ['participantA'] });
 
   await deviceC.close();

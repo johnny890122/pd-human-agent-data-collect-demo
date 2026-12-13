@@ -3657,3 +3657,15 @@ Evidence names since Phase 69 (the table above is the Phase 68 record): the e2e 
 
 **Notes**: recruitment per drop-out is unchanged (one replacement code, which takes both sessions); what changed is what counts as done, so the session a drop-out completed ends above its target on those scenarios. The briefing for the PI (Claude Doc and `paired-sessions-briefing.pdf`, 2026-12-07) still describes the paired-people target.
 
+## Phase 79: E2E Covers the Per-Session Target (NFR-8.1 EC-23…EC-25)
+
+**Status**: ✅ Done (2026-12-13)
+
+- [x] **TASK-7901**: Requirements NFR-8.1 EC-23…EC-25 and change log; design Phase 79
+- [x] **TASK-7902**: E2E step 13 `ownTarget`: EC-23 (a session fills on its own), EC-25 (a voided visit; the other still counts), EC-24 (lapse, suggested codes, return, replacement; local only); `progressOf` shared; catalogue and roadmap
+- [x] **TASK-7903**: `testing-guide.md`; run `npm run test:e2e` (PC + phone); tick the phase
+
+**Verification (2026-12-13)**: `npm run test:e2e` PASSED on PC and phone, 280/280 checks each, 0 failed (`test-results/e2e/20261213_180214/`; 252 before, +28 in step 13). Step 13: EC-23 國國 100% completed / 國民 0% active with 20 answers on 18 scenarios, both bars in the session list, the full 國國 still takes a code; EC-25 voided 1, 國民 keeps 27%, 國國 active again with 4 positions short, all 4 in code 5's first visit, 國國 completed again; EC-24 lapsed 4, suggested 2 pre-filled, 8 codes after adding, a lapsed code returns (SECOND), the replacement's 5 positions disjoint from the 10 國民 had, 國民 83%, 國國 still 100% with ≥ 2 answers on the replacement's scenarios.
+
+**Notes**: EC-24 runs locally only — it moves completion times in the database, and the e2e writes nothing to a remote database; a remote run records it as an observation. Program code is unchanged in this phase (tests and documents only), so unit tests and the simulation were not rerun.
+

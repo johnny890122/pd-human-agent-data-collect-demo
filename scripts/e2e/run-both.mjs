@@ -121,7 +121,7 @@ function html(pc, phone) {
   figure{margin:0 0 12px} figure img{width:100%;border:1px solid #ccc;border-radius:6px} figcaption{color:#444;font-size:12px;margin-top:4px}
   </style></head><body>
   <h1>E2E full-flow report — PC + phone</h1>
-  <div class="muted">Admin launch → invite link → participant survey → debrief → payment ledger, plus edge cases EC-1…EC-19 (EC-16…19: paired sessions), run on a PC (1440×900) and with every participant on a phone (390×844, touch, Android Chrome; admin on desktop). NFR-8, NFR-8.1, NFR-8.3.</div>
+  <div class="muted">A paired study: admin creates a pair → invite link and code → survey → debrief → second visit → payment ledger, plus the edge cases (EC-9, EC-14, EC-19 retired), run on a PC (1440×900) and with every participant on a phone (390×844, touch, Android Chrome; admin on desktop). NFR-8, NFR-8.1, NFR-8.3.</div>
   ${(pc ?? phone)?.target ? `<div class="muted"><b>Target: ${esc((pc ?? phone).target)}</b> (remote run against the deployed app and its database). ${(pc ?? phone).signedCookie ? 'The test browsers carry a bot-check cookie signed with the server&#39;s secret, so the server&#39;s signature check runs for real; the Cloudflare widget itself is stubbed (Cloudflare refuses automated browsers) and is checked by hand.' : 'The test browsers go through the real Cloudflare Turnstile widget.'}</div>` : ''}
   <div class="banner ${passed ? 'pass' : 'failb'}">${passed ? 'PASS' : 'FAIL'} — PC ${score(pc)} · Phone ${score(phone)} checks passed</div>
 

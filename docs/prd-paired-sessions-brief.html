@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>配對 session 與報名代碼說明</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* Layout: one reading column (about 40 CJK characters), tables may run wider inside their own scroller.
+   Party colours (blue / green) mark who is who; everything else stays neutral. */
+:root {
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --ink: #1b2330;
+  --muted: #5a6577;
+  --line: #d5dbe5;
+  --accent: #34435e;
+  --kmt: #1d4f9e;
+  --kmt-soft: #e4ecf9;
+  --dpp: #1c7a48;
+  --dpp-soft: #e2f3e9;
+  --yes: #1c7a48;
+  --no: #a23b32;
+  --font-display: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+  --font-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #12161d;
+    --surface: #1a2029;
+    --ink: #e6eaf1;
+    --muted: #9aa5b6;
+    --line: #2f3846;
+    --accent: #b9c6dd;
+    --kmt: #8db4f2;
+    --kmt-soft: #1b2a45;
+    --dpp: #7fd0a2;
+    --dpp-soft: #173324;
+    --yes: #7fd0a2;
+    --no: #f0968d;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12161d;
+  --surface: #1a2029;
+  --ink: #e6eaf1;
+  --muted: #9aa5b6;
+  --line: #2f3846;
+  --accent: #b9c6dd;
+  --kmt: #8db4f2;
+  --kmt-soft: #1b2a45;
+  --dpp: #7fd0a2;
+  --dpp-soft: #173324;
+  --yes: #7fd0a2;
+  --no: #f0968d;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 17px;
+  line-height: 1.8;
+}
+main {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 3rem 1.25rem 5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 3rem;
+}
+header { display: flex; flex-direction: column; gap: 0.75rem; }
+h1, h2, h3 { text-wrap: balance; margin: 0; }
+h1 {
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 5vw, 2.4rem);
+  line-height: 1.3;
+  font-weight: 700;
+}
+h2 {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  line-height: 1.4;
+  font-weight: 700;
+  padding-bottom: 0.5rem;
+  border-bottom: 2px solid var(--accent);
+}
+h3 { font-size: 1.05rem; font-weight: 700; }
+p { margin: 0; }
+.meta { color: var(--muted); font-size: 0.9rem; }
+.lede { font-size: 1.1rem; }
+section { display: flex; flex-direction: column; gap: 1.1rem; }
+ul, ol { margin: 0; padding-left: 1.4rem; display: flex; flex-direction: column; gap: 0.45rem; }
+strong { font-weight: 700; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+nav ol {
+  list-style: none;
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.3rem 1.5rem;
+  font-size: 0.95rem;
+}
+nav a { text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+
+.table-wrap {
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+table { border-collapse: collapse; width: 100%; font-size: 0.95rem; line-height: 1.6; }
+th, td { text-align: left; padding: 0.7rem 0.9rem; vertical-align: top; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+thead th { font-weight: 700; color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.yes { color: var(--yes); font-weight: 700; white-space: nowrap; }
+td.no { color: var(--no); font-weight: 700; white-space: nowrap; }
+td.msg { font-weight: 500; }
+
+.pairs { display: flex; flex-direction: column; gap: 0.9rem; }
+.pair {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) 2fr;
+  gap: 0.9rem;
+  align-items: stretch;
+}
+.who, .sess {
+  border-radius: 8px;
+  padding: 0.8rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.who { justify-content: center; font-weight: 700; }
+.sess-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; min-width: 0; }
+.sess { background: var(--surface); border: 1px solid var(--line); border-left-width: 6px; }
+.sess b { font-family: var(--font-display); font-size: 1.25rem; }
+.sess span { color: var(--muted); font-size: 0.88rem; line-height: 1.5; }
+.kmt .who { background: var(--kmt-soft); color: var(--kmt); }
+.dpp .who { background: var(--dpp-soft); color: var(--dpp); }
+.to-kmt { border-left-color: var(--kmt); }
+.to-dpp { border-left-color: var(--dpp); }
+@media (max-width: 560px) {
+  .pair { grid-template-columns: 1fr; }
+}
+@media (max-width: 380px) {
+  .sess-row { grid-template-columns: 1fr; }
+}
+
+.steps { list-style: none; padding: 0; counter-reset: step; gap: 0; }
+.steps li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 2.2rem 1fr;
+  gap: 0.9rem;
+  padding: 0.85rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.steps li:last-child { border-bottom: 0; }
+.steps li::before {
+  content: counter(step);
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+}
+.steps div { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
+.steps span { color: var(--muted); font-size: 0.93rem; }
+
+.note {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--accent);
+  border-radius: 8px;
+  padding: 0.9rem 1.1rem;
+}
+.decision {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1.1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.decision .now { color: var(--muted); font-size: 0.93rem; }
+.decision .now b { color: var(--ink); }
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.05em 0.35em;
+}
+footer { color: var(--muted); font-size: 0.88rem; border-top: 1px solid var(--line); padding-top: 1.25rem; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <p class="meta">給老師與研究助理 · 2026-12-07</p>
+  <h1>配對 session 與報名代碼說明</h1>
+  <p class="lede">同一位受試者做同黨的兩個 session，招募人數從約 836 人降到約 418 人。系統用報名代碼確認兩次是同一個人，並讓他兩次回答相同的題目。</p>
+  <p>系統功能已經完成。開始收案前還需要兩件事：老師確認第 7 節的研究設計，以及完成第 8 節的 IRB 變更。</p>
+</header>
+
+<nav aria-label="目錄">
+  <ol>
+    <li><a href="#numbers">1. 人數與報酬</a></li>
+    <li><a href="#pairs">2. 誰做哪兩個 session</a></li>
+    <li><a href="#flow">3. 受試者的流程</a></li>
+    <li><a href="#code">4. 報名代碼的規則</a></li>
+    <li><a href="#dropout">5. 有人只做一次時</a></li>
+    <li><a href="#assistant">6. 助理的工作</a></li>
+    <li><a href="#decisions">7. 請老師決定</a></li>
+    <li><a href="#irb">8. IRB 變更項目</a></li>
+    <li><a href="#limits">9. 已知限制</a></li>
+  </ol>
+</nav>
+
+<section id="numbers">
+  <h2>1. 人數與報酬</h2>
+  <p>每個 session 的設定是最多 3 條 edge、每人 20 題、每題收 5 份，共 834 個情境，需要約 209 份作答。</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th></th><th class="num">原本</th><th class="num">配對後，無人流失</th><th class="num">配對後，流失 15%（舉例）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>招募人數</td><td class="num">836</td><td class="num">418</td><td class="num">約 492</td></tr>
+        <tr><td>付報酬的作答份數</td><td class="num">836</td><td class="num">836</td><td class="num">約 910</td></tr>
+        <tr><td>報酬上限（每份 NT$300）</td><td class="num">NT$250,800</td><td class="num">NT$250,800</td><td class="num">約 NT$273,000</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>人數減半，但作答份數與報酬總額不變。流失率 15% 只是舉例，實際數字要收案後才知道。</p>
+</section>
+
+<section id="pairs">
+  <h2>2. 誰做哪兩個 session</h2>
+  <p>受試者自己的角色兩次都一樣，只有搭檔的政黨不同。這兩個 session 稱為一組「配對」。</p>
+  <div class="pairs">
+    <div class="pair kmt">
+      <div class="who">國民黨支持者</div>
+      <div class="sess-row">
+        <div class="sess to-kmt"><b>國國</b><span>搭檔是國民黨</span></div>
+        <div class="sess to-dpp"><b>國民</b><span>搭檔是民進黨</span></div>
+      </div>
+    </div>
+    <div class="pair dpp">
+      <div class="who">民進黨支持者</div>
+      <div class="sess-row">
+        <div class="sess to-dpp"><b>民民</b><span>搭檔是民進黨</span></div>
+        <div class="sess to-kmt"><b>民國</b><span>搭檔是國民黨</span></div>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li>四個 session 各有一個連結，共 4 個連結。</li>
+    <li>兩個 session 各自獨立，可以隔幾天做，也可以換裝置做。</li>
+    <li>先做哪一個沒有限制。</li>
+    <li>系統不檢查受試者的政黨。政黨由招募時把關，代碼名單按黨分開。</li>
+  </ul>
+</section>
+
+<section id="flow">
+  <h2>3. 受試者的流程</h2>
+  <ol class="steps">
+    <li><div><strong>收到連結與報名代碼</strong><span>每人一組代碼，兩個 session 都用同一組。</span></div></li>
+    <li><div><strong>在歡迎頁勾選同意、輸入代碼</strong><span>系統檢查代碼，顯示一則訊息（見第 4 節）。受試者按「繼續」才開始。</span></div></li>
+    <li><div><strong>教學、理解測驗、20 題</strong><span>與現在的流程相同。</span></div></li>
+    <li><div><strong>結果說明、問卷、填 email</strong><span>結尾不再要求輸入代碼，因為開頭已經輸入過。</span></div></li>
+    <li><div><strong>之後收到第二個連結</strong><span>由研究團隊寄出。系統不寄信，也不提醒。</span></div></li>
+    <li><div><strong>用同一組代碼做第二次</strong><span>整個流程再做一次。20 題與第一次相同，順序重新排列，搭檔的政黨不同。</span></div></li>
+  </ol>
+  <p class="note">兩次各自抽一個回合計酬，每次 NT$0–300，一人最多 NT$600。只做完一次的人，那一次的報酬照發。</p>
+</section>
+
+<section id="code">
+  <h2>4. 報名代碼的規則</h2>
+  <ul>
+    <li>代碼由系統產生，8 碼，顯示成 <code>XXXX-XXXX</code>。不使用容易看錯的 0、O、1、I、L。</li>
+    <li>輸入時大小寫、空白、有沒有連字號都可以。</li>
+    <li>每個政黨一份名單。國民黨名單上的代碼，在民進黨的連結上不能用。</li>
+    <li>打錯代碼可以直接重打。</li>
+    <li>做到一半中斷，回到同一個連結可以接著做，換裝置也可以。</li>
+    <li>一個 session 還沒做完時，不能開始另一個。</li>
+    <li>在同一個 session 裡，一台裝置只能用一組代碼。</li>
+    <li>受試者要用 Chrome 瀏覽器，兩次都是。</li>
+  </ul>
+
+  <h3>輸入代碼後看到的訊息</h3>
+  <p>每則訊息下方都有一句「若與您的情況不符，請聯絡研究人員」。受試者來詢問時，可以對照這張表。</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>情況</th><th>畫面上的訊息</th><th>能否開始</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>代碼不在這個政黨的名單上</td><td class="msg">代碼不正確</td><td class="no">不能</td></tr>
+        <tr><td>兩個 session 都還沒做過</td><td class="msg">歡迎參與本實驗</td><td class="yes">可以</td></tr>
+        <tr><td>另一個 session 已經做完</td><td class="msg">歡迎回來本實驗</td><td class="yes">可以</td></tr>
+        <tr><td>這個 session 做到一半</td><td class="msg">將從中斷處繼續實驗</td><td class="yes">可以，接著做</td></tr>
+        <tr><td>這個 session 已經做完</td><td class="msg">您已參與本實驗</td><td class="no">不能</td></tr>
+        <tr><td>另一個 session 做到一半</td><td class="msg">請先用原連結完成實驗</td><td class="no">不能</td></tr>
+        <tr><td>這組代碼有作答被標為無效</td><td class="msg">此代碼無法再參與</td><td class="no">不能</td></tr>
+        <tr><td>這台裝置在這個 session 用過別的代碼</td><td class="msg">此代碼無法再參與</td><td class="no">不能</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>每一次無法開始的嘗試，系統都會記下時間、輸入的代碼與原因，保存 90 天。助理可以在後台查到。系統不記錄 IP。</p>
+</section>
+
+<section id="dropout">
+  <h2>5. 有人只做一次時</h2>
+  <p>收案目標是每個情境有 5 位「兩次都做完」的人。只做一次的人，資料會保留，但不算進這個目標。</p>
+  <ul>
+    <li><strong>回訪期限</strong>預設 14 天，可以在後台修改。</li>
+    <li>第一次做完後，超過期限還沒做完第二次，系統就把這個人算成<strong>流失</strong>。</li>
+    <li>流失者原本的 20 題會變成缺額。系統自動把這些題目優先分給之後新加入的人，助理不用指定題目。</li>
+    <li>後台會顯示建議追加幾個代碼。助理照數字追加，再招募新的人。</li>
+    <li>流失的人之後還是可以回來做第二次，資料照收。</li>
+  </ul>
+  <p class="note">每流失一人，就要多招一人、多付兩次報酬。新的人兩個 session 都要做，所以已經收滿的那一邊會多出一份。</p>
+  <p>作答被助理標為無效時，處理方式相同：那組代碼不能再用，缺的題目由新代碼補上。這個人在另一個 session 已經做完的作答會保留，報酬照發。</p>
+</section>
+
+<section id="assistant">
+  <h2>6. 助理的工作</h2>
+  <ol class="steps">
+    <li><div><strong>建立配對，每個政黨一次</strong><span>選政黨，填 3 條 edge、每人 20 題、每題 5 份，再填代碼數量與回訪期限。系統會建立兩個 session 與兩個連結。</span></div></li>
+    <li><div><strong>下載代碼名單，一人發一組</strong><span>每黨至少 209 個，再加上預估會流失的人數。之後不夠可以追加。</span></div></li>
+    <li><div><strong>寄出第一個連結</strong><span>讓一半的人先做同黨搭檔、一半的人先做異黨搭檔。系統不會分配順序，要靠寄送時安排。</span></div></li>
+    <li><div><strong>在後台的代碼表確認誰做完了</strong><span>代碼表列出每組代碼在兩個 session 的狀態與完成時間。</span></div></li>
+    <li><div><strong>寄出第二個連結給做完第一次的人</strong><span>需要提醒時，也是由助理聯絡。</span></div></li>
+    <li><div><strong>依後台的建議數字追加代碼</strong><span>後台會顯示兩次都做完、等待回訪、流失的人數，以及還沒用過的代碼數。</span></div></li>
+    <li><div><strong>匯出資料與付款清冊</strong><span>兩份檔案各多三欄：第幾次、開始時間、情境配對編號。同一個人的兩次作答用報名代碼對起來。</span></div></li>
+  </ol>
+  <p class="note">刪除配對中的任何一個 session，會把整組配對一起刪掉，包含兩個 session 的資料與代碼名單。</p>
+</section>
+
+<section id="decisions">
+  <h2>7. 請老師決定</h2>
+  <p>系統目前照下面每一題的「目前做法」運作。老師選其他做法的話，需要再修改。</p>
+
+  <div class="decision">
+    <h3>7.1 第二次的題目要相同到什麼程度？</h3>
+    <p>每人的 20 題是從 834 個情境裡抽出來的，20 題各有不同的 edge 組合。</p>
+    <ul>
+      <li>(A) 完全相同：edge 與給／不給都一樣，只有搭檔的政黨不同。</li>
+      <li>(B) 只有 edge 相同，給／不給可以不同。</li>
+    </ul>
+    <p class="now">目前做法：<b>(A)</b>。改成 (B) 的改動較大，「兩次都做完」的計算方式也要重新定義。</p>
+  </div>
+
+  <div class="decision">
+    <h3>7.2 兩次的題目順序要相同，還是重新排列？</h3>
+    <p class="now">目前做法：<b>重新隨機排列</b>。改成相同順序很容易。</p>
+  </div>
+
+  <div class="decision">
+    <h3>7.3 「相同」是指同一張圖，還是同樣的角色關係？</h3>
+    <p>以國民黨支持者為例，他兩次都是 KMT1。國國的搭檔是 KMT2，國民的搭檔是 DPP4。</p>
+    <ul>
+      <li>(A) 同一張圖：兩次看到的關係圖完全一樣，只是搭檔從 KMT2 換成 DPP4。搭檔變成圖上的另一個人，所以「搭檔過去怎麼對待別人」的資訊會跟著改變。</li>
+      <li>(B) 同樣的角色關係：把 KMT2 與 DPP4 的位置對調，讓「搭檔對你」「搭檔對第三人」的歷史兩次一致。其他第三人的政黨會跟著改變。</li>
+    </ul>
+    <p class="now">目前做法：<b>(A)</b>。兩種做法能比較的東西不同，請老師依分析需要決定。改成 (B) 的改動不大。</p>
+  </div>
+
+  <div class="decision">
+    <h3>7.4 第二次要不要完整重做？</h3>
+    <p>目前第二次與第一次完全相同：同意書、教學、理解測驗、20 題、結果說明、Q1–Q8 問卷、email 都再做一次。問卷做兩次約多花一分鐘，可以檢查前後是否一致。</p>
+    <p class="now">目前做法：<b>完整重做</b>。如果要省略教學、理解測驗或問卷，請指定要省略哪些。</p>
+  </div>
+
+  <div class="decision">
+    <h3>7.5 完成第二次要不要另外給一筆固定金額？</h3>
+    <p>補人的成本比留住人高。給完成第二次的人一筆固定金額，可以降低流失。</p>
+    <p class="now">目前做法：<b>不給</b>。要給的話改動不大，但需要寫進 IRB 變更。</p>
+  </div>
+
+  <div class="decision">
+    <h3>另外請老師確認兩件事</h3>
+    <ul>
+      <li>收案目標以「兩次都做完的人數」計算（第 5 節）。</li>
+      <li>兩次各自計酬，只做一次的人也照發那一次的報酬（第 3 節）。</li>
+    </ul>
+  </div>
+</section>
+
+<section id="irb">
+  <h2>8. IRB 變更項目</h2>
+  <p>開始收案前要完成變更。已經送出的版本需要補件。</p>
+  <ul>
+    <li>實驗分為兩部分，可以分開進行。</li>
+    <li>報酬改為每部分 NT$0–300，一人最多 NT$600。</li>
+    <li>報名代碼用來識別同一位受試者的兩次作答。</li>
+    <li>歡迎頁多了代碼輸入、結尾少一個步驟，截圖需要更新。</li>
+    <li>如果 7.5 決定要給，加入完成第二次的固定金額。</li>
+  </ul>
+</section>
+
+<section id="limits">
+  <h2>9. 已知限制</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>項目</th><th>說明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>裝置限制可以繞過</td><td>受試者清除瀏覽器資料或換瀏覽器後，系統認不出是同一台裝置。真正的把關是一人只發一組代碼。</td></tr>
+        <tr><td>順序平衡靠寄送安排</td><td>系統不分配先做哪一個。系統會記錄每人的順序，分析時可以檢查。</td></tr>
+        <tr><td>回訪期限的取捨</td><td>期限太短，會太早把人算成流失，造成多收。期限太長，補人會拖到收案後期。14 天是預設值，請依寄第二個連結的節奏調整。</td></tr>
+        <tr><td>中途放棄的人會佔住題目</td><td>第一次做到一半就放棄的人，他的 20 題要等回訪期限過了才會分給別人。</td></tr>
+        <tr><td>少量多收</td><td>兩個人在同一瞬間開始時，可能分到重疊的題目，某些情境會多收一兩份。不影響資料正確性。</td></tr>
+        <tr><td>補人的成本</td><td>流失率高時，預算會明顯超過第 1 節的數字。</td></tr>
+        <tr><td>搭檔的決定仍是隨機產生</td><td>結果說明裡搭檔的決定，目前由系統隨機產生，不是另一位受試者的實際作答。這次沒有改變這一點。</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  <p>這是簡易版，只說明功能與流程。完整的需求與技術內容在專案文件 prd-paired-sessions.md。</p>
+</footer>
+
+</main>
+</body>
+</html>

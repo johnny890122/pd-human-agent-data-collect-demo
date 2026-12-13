@@ -716,8 +716,6 @@ export interface PairInput {
   maxK: number;
   scenariosPerSession: number;
   targetSizePerScenario: number;
-  codeCount: number;
-  returnWindowDays: number;
 }
 
 export async function createPair(input: PairInput): Promise<{ pairId: string; groupIds: string[] }> {
@@ -738,9 +736,9 @@ export async function fetchPairCodes(pairId: string): Promise<PairCodes> {
   const data = await runGraphQL<{ pairCodes: PairCodes }>(`
     query PairCodes($pairId: ID!) {
       pairCodes(pairId: $pairId) {
-        pair { _id name party groupIds returnWindowDays }
+        pair { _id name party groupIds }
         groups { _id name focalNode opponentNode }
-        codes { code paired voided lapsed createdAt visits { groupId status visit startedAt completedAt } }
+        codes { code paired voided lapsed createdAt email notes visits { groupId status visit startedAt completedAt } failedAttempts { at codeEntered participantId groupId reason } }
         stats { total paired waiting lapsed voided unused suggested progress }
         attempts { at codeEntered participantId groupId reason }
       }
@@ -753,8 +751,9 @@ export async function addCodes(pairId: string, count: number): Promise<number> {
   return data.addCodes;
 }
 
-export async function setReturnWindow(pairId: string, days: number): Promise<void> {
-  await runGraphQL('mutation SetReturnWindow($pairId: ID!, $days: Int!) { setReturnWindow(pairId: $pairId, days: $days) { _id } }', { pairId, days });
+/** REQ-420.41: sets only the fields given. */
+export async function updateCode(code: string, fields: { email?: string; notes?: string }): Promise<void> {
+  await runGraphQL('mutation UpdateCode($code: String!, $email: String, $notes: String) { updateCode(code: $code, email: $email, notes: $notes) }', { code, ...fields });
 }
 
 // ============================================================================

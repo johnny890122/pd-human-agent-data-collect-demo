@@ -12,7 +12,7 @@ import { balancedSelect } from '../../utils/scenarioSelection.js';
 import { payoffPoints, totalPayoutNtd } from '../../utils/payment.js';
 import { questionnaireError } from '../../utils/questionnaire.js';
 import { deviceTypeOf } from '../../utils/device.js';
-import { CODE_ALPHABET, CODE_LENGTH, CODE_OK, PAIR_NODES, formatCode, normalizeCode, pairLabel } from '../../utils/pairCodes.js';
+import { CODE_ALPHABET, CODE_LENGTH, CODE_OK, PAIR_NODES, RETURN_WINDOW_DAYS, formatCode, normalizeCode, pairLabel } from '../../utils/pairCodes.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const iso = (d) => (d instanceof Date ? d.toISOString() : d ?? null);
@@ -115,12 +115,12 @@ async function toSessionGraph(doc, populateScenarios = true) {
 async function refreshGroupStatus(groupId) {
   if (!groupId) return;
   const group = await SessionGroupModel.findById(groupId).lean();
-  // REQ-420.37: a pair is completed by paired codes, for both of its sessions
+  // REQ-420.37: each session of a pair is completed on its own, by its completed answers
   if (group?.pairId) {
     const pair = await PairModel.findById(group.pairId).lean();
     if (!pair) return;
-    const status = (await pairState(pair)).stats.progress >= 100 ? 'completed' : 'active';
-    await SessionGroupModel.updateMany({ _id: { $in: pair.groupIds } }, { $set: { status } });
+    const { progress } = (await pairState(pair)).stats;
+    await Promise.all(pair.groupIds.map((_id, g) => SessionGroupModel.updateOne({ _id }, { $set: { status: progress[g] >= 100 ? 'completed' : 'active' } })));
     return;
   }
   const target = group?.config?.targetSizePerScenario;
@@ -297,8 +297,9 @@ async function codeStatus(group, rawCode, participantId) {
 }
 
 /**
- * Codes, their visits and the expected pairs per poolIndex (REQ-420.22, .26, .27, .29, .37), recomputed
- * from the pair's sessions and submissions on every call, so invalidation, lapse and window changes apply at once.
+ * Codes, their visits and, per session, the expected and the completed answers per poolIndex
+ * (REQ-420.22, .24, .26, .27, .29, .37), recomputed from the pair's sessions and submissions on every call,
+ * so invalidation and lapse apply at once. `expected` is the lower figure of the two sessions.
  * ponytail: reads all of a pair's sessions per call (hundreds); keep a counter if this gets slow.
  */
 async function pairState(pair, now = Date.now()) {
@@ -313,11 +314,14 @@ async function pairState(pair, now = Date.now()) {
   const target = config.targetSizePerScenario || 1;
   const perSession = config.scenariosPerSession || 1;
   const totalScenarios = groups[0]?.totalScenarios || 0;
-  const expected = new Array(totalScenarios).fill(0);
+  // [session, in pair.groupIds order][poolIndex] — REQ-420.24: each session collects its own target
+  const perSessionCounts = () => pair.groupIds.map(() => new Array(totalScenarios).fill(0));
+  const bySession = perSessionCounts(); // codes that completed the session, or may still complete it
+  const done = perSessionCounts(); // codes that completed it
   const sessionsOf = new Map();
   for (const x of sessions) sessionsOf.set(x.metadata.code, [...(sessionsOf.get(x.metadata.code) ?? []), x]);
 
-  const rows = codes.map(({ _id: code, createdAt }) => {
+  const rows = codes.map(({ _id: code, createdAt, email = '', notes = '' }) => {
     const mine = sessionsOf.get(code) ?? [];
     const subOf = (session) => session && subs.find((x) => x.sessionId === String(session._id));
     const visits = pair.groupIds.map((groupId) => {
@@ -331,19 +335,27 @@ async function pairState(pair, now = Date.now()) {
     const paired = visits.every((v) => v.status === 'completed');
     // REQ-420.26: from the first completion, or from the first start while the first visit is unfinished
     const anchor = subOf(first)?.completedAt ?? first?.createdAt;
-    const lapsed = Boolean(first) && !paired && !voided && now - new Date(anchor).getTime() > pair.returnWindowDays * DAY_MS;
-    if (first && !voided && !lapsed) {
-      for (const id of first.scenarioIds) {
-        const i = poolIndexOf.get(String(id));
-        if (i != null) expected[i]++;
+    const lapsed = Boolean(first) && !paired && !voided && now - new Date(anchor).getTime() > RETURN_WINDOW_DAYS * DAY_MS;
+    // REQ-420.27: a completed session counts whatever became of the code; an open one only while the code may still come
+    const live = !voided && !lapsed;
+    const indexes = (first?.scenarioIds ?? []).map((id) => poolIndexOf.get(String(id))).filter((i) => i != null);
+    visits.forEach((v, g) => {
+      const completed = v.status === 'completed';
+      if (!completed && !live) return;
+      for (const i of indexes) {
+        bySession[g][i]++;
+        if (completed) done[g][i]++;
       }
-    }
-    return { code: formatCode(code), visits, paired, voided, lapsed, used: mine.length > 0, createdAt: iso(createdAt) };
+    });
+    const devices = new Set(mine.flatMap((x) => x.metadata.deviceIds ?? [])); // REQ-420.42
+    return { code: formatCode(code), visits, paired, voided, lapsed, used: mine.length > 0, createdAt: iso(createdAt), email, notes, devices };
   });
 
   const count = (keep) => rows.filter(keep).length;
   const paired = count((r) => r.paired);
   const unused = count((r) => !r.used);
+  // REQ-420.22, .29: a new code takes scenario i in both sessions, so the session with fewer decides
+  const expected = bySession[0].map((_, i) => Math.min(...bySession.map((counts) => counts[i])));
   const gap = expected.reduce((sum, k) => sum + Math.max(0, target - k), 0);
   const stats = {
     total: rows.length,
@@ -353,7 +365,8 @@ async function pairState(pair, now = Date.now()) {
     voided: count((r) => r.voided),
     unused,
     suggested: Math.max(0, Math.ceil(gap / perSession) - unused),
-    progress: totalScenarios ? (paired * perSession * 100) / (totalScenarios * target) : 0,
+    // REQ-420.37: per session, capped per scenario — 100 exactly when every scenario is at its target
+    progress: done.map((counts) => (totalScenarios ? (counts.reduce((sum, k) => sum + Math.min(target, k), 0) * 100) / (totalScenarios * target) : 0)),
   };
   return { groups, rows, expected, stats };
 }
@@ -383,7 +396,7 @@ async function startPairedSession(group, participantId, rawCode) {
     const want = new Set((await ScenarioModel.find({ _id: { $in: other.scenarioIds } }, { poolIndex: 1 }).lean()).map((x) => x.poolIndex));
     picked = shuffle(pool.filter((x) => want.has(x.poolIndex)));
   } else {
-    // REQ-420.22: fewest expected pairs first, random among equals (not balancedSelect, which would
+    // REQ-420.22: fewest expected answers first, random among equals (not balancedSelect, which would
     // send half of a replacement's scenarios to scenarios that are not short)
     const { expected } = await pairState(pair);
     picked = shuffle(pool.map((x) => ({ x, k: expected[x.poolIndex] ?? 0, r: Math.random() }))
@@ -428,10 +441,10 @@ export const resolvers = {
     // REQ-309: share of scenarios that reached their target. A field resolver, so it is counted only when asked for.
     // ponytail: one count query per listed group; aggregate once if the list gets slow
     completionPercentage: async (group) => {
-      // REQ-420.37: paired codes, which may exceed 100%
+      // REQ-420.37: this session's own completed answers
       if (group.pairId) {
         const pair = await PairModel.findById(group.pairId).lean();
-        return pair ? (await pairState(pair)).stats.progress : 0;
+        return pair ? (await pairState(pair)).stats.progress[pair.groupIds.indexOf(String(group._id))] ?? 0 : 0;
       }
       const target = group.config?.targetSizePerScenario;
       if (!target || !group.totalScenarios) return 0;
@@ -600,16 +613,19 @@ export const resolvers = {
       const pair = await PairModel.findById(pairId).lean();
       if (!pair) throw new Error('Pair not found');
       const { groups, rows, stats } = await pairState(pair);
-      const attempts = await CodeAttemptModel.find({ groupId: { $in: pair.groupIds } }).sort({ at: -1 }).limit(500).lean();
+      // REQ-420.42: every attempt of the pair, linked to a code by the device or by the code entered
+      // ponytail: reads all of them (the 90-day TTL bounds it); cap if a flood makes the panel slow
+      const attempts = (await CodeAttemptModel.find({ groupId: { $in: pair.groupIds } }).sort({ at: -1 }).lean()).map((a) => ({ ...a, at: iso(a.at) }));
+      const linked = (row) => attempts.filter((a) => row.devices.has(a.participantId) || formatCode(a.codeEntered) === row.code);
       return {
         pair,
         groups: pair.groupIds.map((id) => {
           const g = groups.find((x) => x._id === id);
           return { _id: id, name: g?.name ?? '', focalNode: g?.config?.focalNode ?? null, opponentNode: g?.config?.opponentNode ?? null };
         }),
-        codes: rows,
+        codes: rows.map((row) => ({ ...row, failedAttempts: linked(row) })),
         stats,
-        attempts: attempts.map((a) => ({ ...a, at: iso(a.at) })),
+        attempts: attempts.slice(0, 500),
       };
     },
 
@@ -715,23 +731,25 @@ export const resolvers = {
       requireAdmin(context);
       requireDb();
       await connectToDatabase();
-      const { party, maxK, scenariosPerSession, targetSizePerScenario, codeCount, returnWindowDays = 14 } = input;
+      const { party, maxK, scenariosPerSession, targetSizePerScenario, codeCount } = input;
       const nodes = PAIR_NODES[party];
       if (!nodes) throw new Error('party must be KMT or DPP');
       validateMixedConfig(input);
-      if (!Number.isInteger(codeCount) || codeCount < 1 || codeCount > 5000) throw new Error('codeCount must be between 1 and 5000');
-      if (!Number.isInteger(returnWindowDays) || returnWindowDays < 1 || returnWindowDays > 365) throw new Error('returnWindowDays must be between 1 and 365');
+      if (codeCount != null && (!Number.isInteger(codeCount) || codeCount < 1 || codeCount > 5000)) throw new Error('codeCount must be between 1 and 5000');
 
       const name = input.name?.trim() || `${party === 'KMT' ? '國民黨' : '民進黨'}配對`;
       const pairId = randomUUID();
       const groupIds = [];
+      let totalScenarios = 0;
       for (const opponentNode of nodes.opponents) {
         const config = { maxK, scenariosPerSession, targetSizePerScenario, focalNode: nodes.focalNode, opponentNode };
-        const { groupId } = await createGroupWithPool({ name: `${name}・${pairLabel(nodes.focalNode, opponentNode)}`, description: input.description, config, pairId });
-        groupIds.push(groupId);
+        const created = await createGroupWithPool({ name: `${name}・${pairLabel(nodes.focalNode, opponentNode)}`, description: input.description, config, pairId });
+        groupIds.push(created.groupId);
+        totalScenarios = created.totalScenarios;
       }
-      await PairModel.create({ _id: pairId, name, party, groupIds, returnWindowDays });
-      await addCodesToPair(pairId, codeCount);
+      await PairModel.create({ _id: pairId, name, party, groupIds });
+      // REQ-420.1: the system gives the number of codes — the estimated participants, as the setup page shows
+      await addCodesToPair(pairId, codeCount ?? Math.ceil((totalScenarios * targetSizePerScenario) / scenariosPerSession));
       return { pairId, groupIds };
     },
 
@@ -743,15 +761,23 @@ export const resolvers = {
       return addCodesToPair(pairId, count);
     },
 
-    // REQ-420.25
-    setReturnWindow: async (_, { pairId, days }, context) => {
+    // REQ-420.41: the assistant's email and notes for one code
+    updateCode: async (_, { code, email, notes }, context) => {
       requireAdmin(context);
       requireDb();
       await connectToDatabase();
-      if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('days must be between 1 and 365');
-      const pair = await PairModel.findByIdAndUpdate(pairId, { $set: { returnWindowDays: days } }, { new: true }).lean();
-      if (!pair) throw new Error('Pair not found');
-      return pair;
+      const set = {};
+      if (email != null) {
+        set.email = email.trim();
+        if (set.email.length > 254 || (set.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(set.email))) throw new Error('Invalid email');
+      }
+      if (notes != null) {
+        if (notes.length > 1000) throw new Error('Notes must be at most 1000 characters');
+        set.notes = notes;
+      }
+      const { matchedCount } = await CodeModel.updateOne({ _id: normalizeCode(code) }, { $set: set });
+      if (!matchedCount) throw new Error('Code not found');
+      return true;
     },
 
     // REQ-420.9–13, .19: a mutation because a refusal is logged

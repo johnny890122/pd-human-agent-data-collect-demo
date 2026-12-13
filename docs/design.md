@@ -1,4 +1,4 @@
-# System Design
+#### System Design
 
 This document describes how the PD Human-Agent Data Collect Demo is built using a **scenario-centric architecture**. Every section traces back to the requirements in [`requirements.md`](requirements.md).
 
@@ -14,32 +14,33 @@ A two-tier web application with a fundamentally refactored data model:
 - **Backend** — Node 20 Express 5 server hosting Apollo Server 5 (GraphQL), persisting through Mongoose to MongoDB.
 - **Bot protection** — Cloudflare Turnstile with server-side `httpOnly` cookie.
 
-**Architecture Innovation**: 
+**Architecture Innovation**:
 The system uses a **scenario-centric data model** where `Scenario` is the atomic unit and `Session` is a lightweight container. This unified design eliminates mode-specific code branches and enables flexible data collection strategies including Manual, Batch, and Mixed modes.
 
 ---
 
 ## Implementation Status Summary
 
-| Phase | Status | Completion Date | Notes |
-|-------|--------|-----------------|-------|
-| Phase 1-11 | ✅ Complete | 2026-04-28 | Baseline features |
-| Phase 12 | ✅ Complete | 2026-04-28 | Data models (Scenario, Session, etc.) |
-| Phase 13 | ✅ Complete | 2026-04-28 | GraphQL API refactor |
-| Phase 14 | ✅ Complete | 2026-04-28 | Utils layer |
-| Phase 15 | ✅ Complete | 2026-04-29 | Admin UI (Manual, Batch, Mixed) |
-| Phase 16 | ✅ Complete | 2026-04-29 | Survey flow (all modes) |
-| Phase 17 | 🟡 Partial | Ongoing | Testing complete, heatmap deferred |
-| Phase 30 | 📋 Planned | — | Submission invalidation (REQ-350..354) |
-| Phase 31 | 📋 Planned | — | Complete submission data CSV export (REQ-360..363) |
-| Phase 34 | 📋 Planned | — | Partner node peach-pink highlight (REQ-406) |
-| Phase 35 | ✅ Complete | 2026-07-02 | Debrief screen with realised round, real opponent pairing, and persisted probabilistic payment (REQ-407, REQ-407.1) |
-| Phase 40 | ✅ Complete | 2026-10-01 | IRB before/after capture tooling + baseline ("before") screenshots (NFR-7) |
-| Phase 41 | ✅ Complete | 2026-10-01 | IRB comment 2 — points → payment conversion disclosure, persisted payout, payment ledger (REQ-408); fee and timing values pending PI (Open Questions #8, #9) |
-| Phase 42 | ✅ Complete | 2026-10-01 | IRB comment 1 — figure legend, captions, minimum sizes (REQ-409); caption copy pending PI approval |
-| Phase 43 | ✅ Complete | 2026-10-01 | IRB "after" screenshots + before/after PDF report + packet caption index (NFR-7, REQ-409.4) |
+| Phase      | Status      | Completion Date | Notes                                                                                                                                                          |
+| ---------- | ----------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Phase 1-11 | ✅ Complete | 2026-04-28      | Baseline features                                                                                                                                              |
+| Phase 12   | ✅ Complete | 2026-04-28      | Data models (Scenario, Session, etc.)                                                                                                                          |
+| Phase 13   | ✅ Complete | 2026-04-28      | GraphQL API refactor                                                                                                                                           |
+| Phase 14   | ✅ Complete | 2026-04-28      | Utils layer                                                                                                                                                    |
+| Phase 15   | ✅ Complete | 2026-04-29      | Admin UI (Manual, Batch, Mixed)                                                                                                                                |
+| Phase 16   | ✅ Complete | 2026-04-29      | Survey flow (all modes)                                                                                                                                        |
+| Phase 17   | 🟡 Partial  | Ongoing         | Testing complete, heatmap deferred                                                                                                                             |
+| Phase 30   | 📋 Planned  | —              | Submission invalidation (REQ-350..354)                                                                                                                         |
+| Phase 31   | 📋 Planned  | —              | Complete submission data CSV export (REQ-360..363)                                                                                                             |
+| Phase 34   | 📋 Planned  | —              | Partner node peach-pink highlight (REQ-406)                                                                                                                    |
+| Phase 35   | ✅ Complete | 2026-07-02      | Debrief screen with realised round, real opponent pairing, and persisted probabilistic payment (REQ-407, REQ-407.1)                                            |
+| Phase 40   | ✅ Complete | 2026-10-01      | IRB before/after capture tooling + baseline ("before") screenshots (NFR-7)                                                                                     |
+| Phase 41   | ✅ Complete | 2026-10-01      | IRB comment 2 — points → payment conversion disclosure, persisted payout, payment ledger (REQ-408); fee and timing values pending PI (Open Questions #8, #9) |
+| Phase 42   | ✅ Complete | 2026-10-01      | IRB comment 1 — figure legend, captions, minimum sizes (REQ-409); caption copy pending PI approval                                                            |
+| Phase 43   | ✅ Complete | 2026-10-01      | IRB "after" screenshots + before/after PDF report + packet caption index (NFR-7, REQ-409.4)                                                                    |
 
 **Recent Updates**:
+
 - 2026-04-29: Legacy API completely removed (~500 lines)
 - 2026-04-29: Mixed Mode core functionality implemented
 - 2026-05-04: NetworkGraph undefined bug fixed
@@ -70,46 +71,46 @@ flowchart TB
         BatchConfig[Batch Mode Config]
         MixedConfig[Mixed Mode Config ✅]
     end
-    
+  
     subgraph "Participant Experience"
         SurveyUI[Survey UI]
         Turnstile[Turnstile Verification]
     end
-    
+  
     subgraph "Express Server"
         REST[REST endpoints]
         Apollo[Apollo Server /graphql]
         Static[Static dist/]
     end
-    
+  
     subgraph "MongoDB Collections"
         Scenario[(Scenario<br/>atomic unit)]
         Session[(Session<br/>container)]
         Submission[(Submission)]
         SessionGroup[(SessionGroup)]
     end
-    
+  
     AdminUI --> ManualConfig
     AdminUI --> BatchConfig
     AdminUI --> MixedConfig
-    
+  
     ManualConfig -->|creates| Scenario
     BatchConfig -->|creates many| Scenario
     MixedConfig -->|creates pool| Scenario
-    
+  
     ManualConfig -->|creates| Session
     BatchConfig -->|creates many| Session
     MixedConfig -->|dynamic create| Session
-    
+  
     Session -->|references| Scenario
-    
+  
     SurveyUI --> Turnstile
     SurveyUI --> Apollo
     Apollo --> Scenario
     Apollo --> Session
     Apollo --> Submission
     Apollo --> SessionGroup
-    
+  
     Submission -->|belongs to| Session
     Submission -->|references| Scenario
 ```
@@ -129,15 +130,16 @@ Submission → responses to a session's scenarios
 ```
 
 **Key Insight**:
+
 > All three launch modes (Manual, Batch, Mixed) are identical from the participant's perspective: they complete a Session. The difference is **how** that Session's scenarios are selected and composed, not **what** happens during completion.
 
 ### Three Modes, One Model
 
-| Mode | Session Composition | Scenario Selection Logic | URLs Generated |
-|------|---------------------|--------------------------|----------------|
-| **Manual** | Admin manually selects edges → generates design matrix → creates scenarios → creates one session | Scenarios come from a single edge configuration | `/survey/welcome?sessionId=<uuid>` |
-| **Batch** | For each of C(12,k) edge combinations → generate design matrix → create scenarios → create one session per combination | Scenarios grouped by edge combination, one session per group | `/survey/welcome?sessionId=<uuid>` (multiple URLs) |
-| **Mixed** | Generate scenarios for all combinations k=1..maxK → pool all scenarios → dynamically select S scenarios per participant → create personalized session | Balanced selection from scenario pool (prioritize low `responseCount`) | `/survey/welcome?groupId=<uuid>&mode=mixed` (one URL, dynamic sessions) |
+| Mode             | Session Composition                                                                                                                                      | Scenario Selection Logic                                                 | URLs Generated                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| **Manual** | Admin manually selects edges → generates design matrix → creates scenarios → creates one session                                                      | Scenarios come from a single edge configuration                          | `/survey/welcome?sessionId=<uuid>`                                      |
+| **Batch**  | For each of C(12,k) edge combinations → generate design matrix → create scenarios → create one session per combination                                | Scenarios grouped by edge combination, one session per group             | `/survey/welcome?sessionId=<uuid>` (multiple URLs)                      |
+| **Mixed**  | Generate scenarios for all combinations k=1..maxK → pool all scenarios → dynamically select S scenarios per participant → create personalized session | Balanced selection from scenario pool (prioritize low `responseCount`) | `/survey/welcome?groupId=<uuid>&mode=mixed` (one URL, dynamic sessions) |
 
 **No `launchMode` field needed** — the mode is implicit in the data structure.
 
@@ -338,12 +340,12 @@ SessionSchema.virtual('scenarios', {
   config: {
     // Batch Mode fields
     edgeCount: Number | null,            // k value
-    
+  
     // Mixed Mode fields — ALL THREE ARE REQUIRED for Mixed Mode groups (REQ-312)
     maxK: Number,                        // 1..12  REQUIRED when mode=mixed
     scenariosPerSession: Number,         // S      REQUIRED when mode=mixed
     targetSizePerScenario: Number,       //        REQUIRED when mode=mixed
-    
+  
     // Common fields
     focalNode: String,
     opponentNode: String,
@@ -365,12 +367,12 @@ SessionSchema.virtual('scenarios', {
 
 The three Mixed Mode–specific config fields are now enforced as mandatory at multiple layers:
 
-| Layer | Mechanism | Scope |
-|-------|-----------|-------|
-| Mongoose schema | Conditional `required` validator: required only when `config.maxK` is set (to avoid breaking Batch/Manual documents) | MongoDB persistence |
-| GraphQL `GroupConfigInput` | Fields declared `Int!` (non-nullable) | Schema-level — client gets error before resolver runs |
-| Resolver logic | Explicit `if (!maxK)` / `if (!scenariosPerSession)` / `if (!targetSizePerScenario)` throw guards | Runtime — defense-in-depth |
-| TypeScript `SessionGroup.config` | Fields typed as `number` (not `number \| null`) | Compile-time on frontend call sites |
+| Layer                              | Mechanism                                                                                                                | Scope                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| Mongoose schema                    | Conditional `required` validator: required only when `config.maxK` is set (to avoid breaking Batch/Manual documents) | MongoDB persistence                                    |
+| GraphQL `GroupConfigInput`       | Fields declared `Int!` (non-nullable)                                                                                  | Schema-level — client gets error before resolver runs |
+| Resolver logic                     | Explicit `if (!maxK)` / `if (!scenariosPerSession)` / `if (!targetSizePerScenario)` throw guards                   | Runtime — defense-in-depth                            |
+| TypeScript `SessionGroup.config` | Fields typed as `number` (not `number \| null`)                                                                       | Compile-time on frontend call sites                    |
 
 **Conflict note**: Mongoose `required: true` applied unconditionally would reject Batch Mode documents (which have no `maxK`). The recommended resolution is a conditional validator:
 
@@ -476,7 +478,7 @@ async function createBatchSessions(input) {
   // 3. For each combination, create scenarios + session
   for (const combo of combinations) {
     const designMatrix = generateDesignMatrix(combo);
-    
+  
     // Create scenarios for this combination
     const scenarios = await Scenario.insertMany(
       designMatrix.map((edgeStates, index) => ({
@@ -491,7 +493,7 @@ async function createBatchSessions(input) {
         status: 'active'
       }))
     );
-    
+  
     // Create session for this combination
     await Session.create({
       scenarioIds: scenarios.map(s => s._id),
@@ -544,10 +546,10 @@ async function createMixedGroup(input) {
   
   for (let k = 1; k <= input.maxK; k++) {
     const combinations = generateCombinations(ALL_EDGES, k);
-    
+  
     for (const combo of combinations) {
       const designMatrix = generateDesignMatrix(combo);
-      
+    
       for (const [index, edgeStates] of designMatrix.entries()) {
         scenarioPool.push({
           focalNode: input.focalNode,
@@ -591,6 +593,7 @@ async function createMixedGroup(input) {
 **Before Fix (BUG-004)**: Session was created immediately on `/survey/welcome?groupId=xxx&mode=mixed` page load, before user saw welcome screen or clicked "開始實驗". React StrictMode's double-execution caused duplicate sessions.
 
 **After Fix (Phase 28)**:
+
 1. User opens `/survey/welcome?groupId=xxx&mode=mixed`
 2. [`App.tsx`](../App.tsx) detects Mixed Mode URL, stores `groupId` in state (`pendingMixedGroupId`), does NOT call `startMixedSession`
 3. User clicks "開始實驗" → navigates through intro with URL `?groupId=xxx&mode=mixed`
@@ -620,10 +623,10 @@ async function startMixedSession(groupId, participantId) {
       .find({ groupId, status: 'active' })
       .sort({ responseCount: 1 })  // Prioritize under-sampled
       .limit(S * 2);  // Get 2× candidates for randomization
-    
+  
     // Random sample from bottom 2S
     const selected = _.sampleSize(candidates, S);
-    
+  
     // Create personalized session
     session = await Session.create({
       scenarioIds: selected.map(s => s._id),
@@ -763,13 +766,13 @@ async function completeSurvey(submissionId, demographics) {
   if (session.groupId && session.metadata?.createdFor === 'mixed') {
     const group = await SessionGroup.findById(session.groupId);
     const targetSize = group.config.targetSizePerScenario;
-    
+  
     // Count incomplete scenarios
     const incompleteCount = await Scenario.countDocuments({
       groupId: session.groupId,
       responseCount: { $lt: targetSize }
     });
-    
+  
     // If all scenarios complete, mark group as completed
     if (incompleteCount === 0) {
       group.status = 'completed';
@@ -866,13 +869,9 @@ async function invalidateSubmission(submissionId, isInvalid, context) {
 **Key design decisions**:
 
 1. **Idempotency**: The resolver checks `submission.isInvalid === isInvalid` before making any changes. If they match, it returns early. This prevents double-decrement if an admin invalidates an already-invalid submission.
-
 2. **`submissionCount` adjustment**: Only `isCompleted: true` submissions were counted in the first place (see `completeSurvey` resolver). Incomplete submissions never incremented `submissionCount`, so they must not decrement it either. The guard `if (submission.isCompleted)` preserves this invariant.
-
 3. **`responseCount` adjustment**: Uses a MongoDB aggregation pipeline update (`$max: [0, ...]`) to atomically decrement with a floor of 0, preventing negative counts due to data anomalies.
-
 4. **Group status reversion (re-validation path)**: When an invalid submission is restored, if the group was already marked `completed`, we re-check whether all scenarios still meet `targetSize`. If not, the group reverts to `active` so new participants can be recruited.
-
 5. **Backward compatibility**: `isInvalid` defaults to `false`. All existing submissions without the field behave identically to before.
 
 **Maps to**: REQ-351, REQ-352, REQ-354
@@ -892,6 +891,7 @@ The enhanced invalidation UI replaces text-based controls with icon buttons, add
 Replace the inline "Invalid (N)" toggle button with a two-tab selector above the submission table.
 
 **Current Implementation** (lines 589-600):
+
 ```tsx
 {submissions.some(s => s.isInvalid) && (
   <button
@@ -938,6 +938,7 @@ Replace the inline "Invalid (N)" toggle button with a two-tab selector above the
 ```
 
 **State Management**:
+
 ```typescript
 // Single boolean state (simpler than per-session map for GroupDetailView)
 const [showInvalid, setShowInvalid] = useState<boolean>(false);
@@ -950,6 +951,7 @@ const filteredSessions = sessions.filter(session => {
 ```
 
 **Empty State** (when "Invalid" tab is selected but no invalid submissions exist):
+
 ```tsx
 {showInvalid && submissions.filter(s => s.isInvalid).length === 0 && (
   <div className="px-6 py-12 text-center">
@@ -966,6 +968,7 @@ const filteredSessions = sessions.filter(session => {
 Replace text buttons with icon-only buttons in the action column.
 
 **Current Implementation** (lines 728-738):
+
 ```tsx
 <button
   onClick={() => handleInvalidate(submission._id, !submission.isInvalid)}
@@ -1027,6 +1030,7 @@ Replace text buttons with icon-only buttons in the action column.
 ```
 
 **Icon Sources** (Heroicons):
+
 - **Invalidate**: `XCircleIcon` (outline) — `<path d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />`
 - **Restore**: `ArrowPathIcon` (outline) — `<path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />`
 - **Loading**: Spinner animation (same as other loading states in the app)
@@ -1111,6 +1115,7 @@ const handleInvalidate = async (submissionId: string, nextInvalid: boolean) => {
 ### Visual Hierarchy Improvements
 
 **Before** (current design):
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ All Submission (N)              [Invalid (1)] [Export CSV]  │ ← Mixed visually
@@ -1120,6 +1125,7 @@ const handleInvalidate = async (submissionId: string, nextInvalid: boolean) => {
 ```
 
 **After** (enhanced design):
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ All Submission (N)                          [Export CSV]    │ ← Clear hierarchy
@@ -1133,6 +1139,7 @@ const handleInvalidate = async (submissionId: string, nextInvalid: boolean) => {
 ### Implementation Checklist
 
 **Files to modify**:
+
 - [`components/GroupDetailView.tsx`](../components/GroupDetailView.tsx) — Primary implementation
   - Lines 78-79: Add `confirmModal` state
   - Lines 189-205: Update `handleInvalidate` (already exists, no changes)
@@ -1266,12 +1273,12 @@ function MixedModeConfig() {
       <Slider label="Max K" value={maxK} onChange={setMaxK} min={1} max={4} />
       <Slider label="Scenarios per Session" value={scenariosPerSession} min={5} max={30} step={5} />
       <NumberInput label="Target Size per Scenario" value={targetSize} onChange={setTargetSize} />
-      
+    
       <Alert severity="info">
         Will generate {totalScenarios} scenarios.
         Estimated {estimatedParticipants} participants needed.
       </Alert>
-      
+    
       <Button type="submit">Create Mixed Group</Button>
     </form>
   );
@@ -1403,12 +1410,12 @@ In [`SurveyIntro.tsx`](../components/SurveyIntro.tsx) at the "關係結構" step
 - Contains interactions between the other two participants
 - Uses **in-group/out-group** labeling relative to focal participant's group
 
-| Participant Role | Display Label | Logic |
-|-----------------|---------------|-------|
-| `focalNode` (You) | "您" | Always in Group 1 |
-| `opponentNode` (Opponent) | "搭檔" | Always in Group 1 |
-| Other participant (same group as focal) | "組內成員 (KMT)" or "組內成員 (DPP)" | In-group member |
-| Other participant (different group from focal) | "組外成員 (KMT)" or "組外成員 (DPP)" | Out-group member |
+| Participant Role                               | Display Label                        | Logic             |
+| ---------------------------------------------- | ------------------------------------ | ----------------- |
+| `focalNode` (You)                            | "您"                                 | Always in Group 1 |
+| `opponentNode` (Opponent)                    | "搭檔"                               | Always in Group 1 |
+| Other participant (same group as focal)        | "組內成員 (KMT)" or "組內成員 (DPP)" | In-group member   |
+| Other participant (different group from focal) | "組外成員 (KMT)" or "組外成員 (DPP)" | Out-group member  |
 
 **Example**: If focal participant is KMT1:
 
@@ -1664,10 +1671,10 @@ const dashSpeed = hasInteracted ? 1 - (decision / 100) * 0.6 : 0.7;
 
 ### Fixed Issues
 
-| ID | Component | Issue | Fix Date | Status |
-|----|-----------|-------|----------|--------|
-| BUG-001 | [`NetworkGraph.tsx`](../components/NetworkGraph.tsx) | TypeError: Cannot read properties of undefined (reading 'includes') | 2026-05-04 | ✅ Fixed |
-| BUG-002 | [`SurveyOutro.tsx`](../components/SurveyOutro.tsx) | completeSurvey mutation never called, all submissions incomplete | 2026-05-04 | ✅ Fixed |
+| ID      | Component                                                                                       | Issue                                                                                 | Fix Date   | Status   |
+| ------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------- | -------- |
+| BUG-001 | [`NetworkGraph.tsx`](../components/NetworkGraph.tsx)                                             | TypeError: Cannot read properties of undefined (reading 'includes')                   | 2026-05-04 | ✅ Fixed |
+| BUG-002 | [`SurveyOutro.tsx`](../components/SurveyOutro.tsx)                                               | completeSurvey mutation never called, all submissions incomplete                      | 2026-05-04 | ✅ Fixed |
 | BUG-003 | [`AdminView.tsx`](../components/AdminView.tsx) / [`SetupPanel.tsx`](../components/SetupPanel.tsx) | Read-only setup view shows 0 active edges despite history table showing correct count | 2026-05-04 | ✅ Fixed |
 
 #### BUG-001: NetworkGraph undefined error
@@ -1721,20 +1728,21 @@ In the scenario-centric data model (REQ-320), `Session` documents do not store `
 **Fix Applied**: Four-layer complete solution addressing all parts of the data pipeline:
 
 1. **GraphQL Schema Layer** ([`backend/graphql/typeDefs.js:31`](../backend/graphql/typeDefs.js)):
+
    - Added `activeEdgeIds: [String!]!` to `Session` type as virtual field
    - Enables GraphQL to recognize and validate the field
-
 2. **GraphQL Resolver Layer** ([`backend/graphql/resolvers.js:56-67`](../backend/graphql/resolvers.js)):
+
    - Modified `toSessionGraph` to derive `activeEdgeIds` from first scenario
    - Handles two cases: scenarios populated (extract from array) or not populated (query first scenario)
    - Ensures field is always populated with correct data
-
 3. **Frontend Query Layer** ([`utils/graphqlClient.ts:88`](../utils/graphqlClient.ts)):
+
    - Updated `fetchAllSessions` GraphQL query to request `activeEdgeIds` field
    - Also added `activeEdgeIds` to nested `scenarios` query for consistency
    - Without this, frontend would not receive the field even if backend provides it
-
 4. **Frontend Component Layer** ([`components/AdminView.tsx:47`](../components/AdminView.tsx)):
+
    - Simplified to use `session.activeEdgeIds` directly instead of deriving from scenarios
    - Added null coalescing (`|| []`) for TypeScript safety
    - Removed complex fallback logic that was masking the underlying issue
@@ -1745,18 +1753,18 @@ This complete solution ensures data flows correctly: Database → Resolver → G
 
 ## Technology Stack
 
-| Layer | Choice | Rationale |
-|-------|--------|-----------|
-| Build | Vite 6 | Fast dev server, ESM-first |
-| UI | React 19 + TailwindCSS + MUI | React for familiarity; Tailwind via CDN; MUI for complex inputs |
-| Routing | react-router-dom@7 | Standard SPA routing |
-| Notifications | react-hot-toast | Lightweight feedback |
-| GraphQL server | @apollo/server@5 + express5 integration | Mature, well-documented |
-| HTTP server | Express 5 | Adequate for small REST surface |
-| DB | MongoDB + Mongoose 8 | Document model fits scenarios array; Mongoose handles UUIDs |
-| Bot defense | Cloudflare Turnstile | Free, privacy-friendly |
-| Visualization | D3 v7 | Network graphs |
-| Tests | Vitest + Testing Library | Co-located with Vite |
+| Layer          | Choice                                  | Rationale                                                       |
+| -------------- | --------------------------------------- | --------------------------------------------------------------- |
+| Build          | Vite 6                                  | Fast dev server, ESM-first                                      |
+| UI             | React 19 + TailwindCSS + MUI            | React for familiarity; Tailwind via CDN; MUI for complex inputs |
+| Routing        | react-router-dom@7                      | Standard SPA routing                                            |
+| Notifications  | react-hot-toast                         | Lightweight feedback                                            |
+| GraphQL server | @apollo/server@5 + express5 integration | Mature, well-documented                                         |
+| HTTP server    | Express 5                               | Adequate for small REST surface                                 |
+| DB             | MongoDB + Mongoose 8                    | Document model fits scenarios array; Mongoose handles UUIDs     |
+| Bot defense    | Cloudflare Turnstile                    | Free, privacy-friendly                                          |
+| Visualization  | D3 v7                                   | Network graphs                                                  |
+| Tests          | Vitest + Testing Library                | Co-located with Vite                                            |
 
 ---
 
@@ -1785,45 +1793,45 @@ This complete solution ensures data flows correctly: Database → Resolver → G
 
 ## Summary of Key Changes from Legacy Design
 
-| Aspect | Old Design | New Design (Scenario-Centric) |
-|--------|-----------|-------------------------------|
-| **Atomic unit** | SessionSetup (embedded scenarios) | **Scenario** (independent documents) |
-| **Session model** | SessionSetup with embedded data | **Session** with scenario ID references |
-| **Mode handling** | Implicit, no explicit Mixed Mode support | **Three modes unified**, Mixed Mode fully supported |
-| **Data collection** | Session-level only | **Scenario-level tracking** in Mixed Mode |
-| **Submission.results** | `scenarioId: Number` (index) | `scenarioId: String` (UUID reference) |
-| **SessionGroup** | `batchMode` boolean + separate fields | **Unified `config` object**, mode implicit |
-| **Admin UI** | Manual + Batch | **Manual + Batch + Mixed** ✅ |
-| **Survey flow** | Mode-agnostic (by accident) | Mode-agnostic (**by design**, REQ-323) |
-| **GraphQL** | SessionSetup type + legacy queries | **`Session` + `Scenario`** types, clean API |
-| **URL format** | `?setupId=` | `?sessionId=` or `?groupId=&mode=mixed` |
-| **Code complexity** | ~500 lines legacy code | Removed, unified architecture |
+| Aspect                       | Old Design                               | New Design (Scenario-Centric)                             |
+| ---------------------------- | ---------------------------------------- | --------------------------------------------------------- |
+| **Atomic unit**        | SessionSetup (embedded scenarios)        | **Scenario** (independent documents)                |
+| **Session model**      | SessionSetup with embedded data          | **Session** with scenario ID references             |
+| **Mode handling**      | Implicit, no explicit Mixed Mode support | **Three modes unified**, Mixed Mode fully supported |
+| **Data collection**    | Session-level only                       | **Scenario-level tracking** in Mixed Mode           |
+| **Submission.results** | `scenarioId: Number` (index)           | `scenarioId: String` (UUID reference)                   |
+| **SessionGroup**       | `batchMode` boolean + separate fields  | **Unified `config` object**, mode implicit        |
+| **Admin UI**           | Manual + Batch                           | **Manual + Batch + Mixed** ✅                       |
+| **Survey flow**        | Mode-agnostic (by accident)              | Mode-agnostic (**by design**, REQ-323)              |
+| **GraphQL**            | SessionSetup type + legacy queries       | **`Session` + `Scenario`** types, clean API     |
+| **URL format**         | `?setupId=`                            | `?sessionId=` or `?groupId=&mode=mixed`               |
+| **Code complexity**    | ~500 lines legacy code                   | Removed, unified architecture                             |
 
 ---
 
 ## Traceability Matrix
 
-| REQ | Design Components | Status |
-|-----|-------------------|--------|
-| REQ-201..203 | Manual Mode: `createManualSession` resolver, UI | ✅ Complete |
-| REQ-204..206 | `SetupPanel.tsx` `useSearchParams()` toggle ↔ URL sync; default to `manual`; internal link hygiene | 📋 Planned (Phase 26) |
-| REQ-301..304 | Batch Mode: `createBatchSessions` resolver, UI | ✅ Complete |
-| REQ-306..309 | Mixed Mode: `createMixedGroup`, `startMixedSession` resolvers, `MixedModeConfig` | ✅ Complete |
-| REQ-312 | `SessionGroup.config` conditional required validators, `GroupConfigInput` non-nullable fields, TypeScript types | 🔧 In Progress (Phase 24) |
-| REQ-310 | Scenario heatmap visualization | ⏸️ Deferred |
-| REQ-321 | `Scenario` model with independent collection | ✅ Complete |
-| REQ-322 | `Session` model with `scenarioIds` reference array | ✅ Complete |
-| REQ-323 | Unified `startSurvey`, `saveSurveyAnswer`, `completeSurvey` | ✅ Complete |
-| REQ-401..405 | Survey flow: routing, response capture, completion | ✅ Complete |
-| REQ-308 | `saveSurveyAnswer` atomically increments `Scenario.responseCount` | ✅ Complete |
-| REQ-309 | `completeSurvey` checks scenario-level completion | ✅ Complete |
-| REQ-340..342 | Submission progress tracking in admin history table | 📋 Planned (Phase 27) |
-| REQ-351..354 | `Submission.isInvalid` field, `invalidateSubmission` mutation, cascading `submissionCount` / `responseCount` corrections, admin UI filter | 📋 Planned (Phase 30) |
-| REQ-405.1 | Complete network history display in survey introduction | 📋 Planned |
-| REQ-406 | `COLORS.rolePartnerHighlight` token in `constants.ts`; three color references in `NetworkGraph.tsx` (ring stroke, glow aura, badge fill) | 📋 Planned (Phase 34) |
-| REQ-408 | `utils/payment.js`; `Submission.realisedPoints`/`payoutNtd`; `drawRealisedRound` persistence + backfill; `requireAdmin` + `submissionsByGroup`; `SurveyOutro` load/error flow and payment card; `SurveyIntro` step 7; `GroupDetailView` Export Payments | ✅ Complete (Phase 41) |
-| REQ-409 | `GraphLegend` in `SurveyShared.tsx`; captions in `SurveyIntro.tsx`; "?" marker + graph cap in `NetworkGraph.tsx`; scenario grid + legend in `SurveyView.tsx` | ✅ Complete (Phase 42) |
-| NFR-7, REQ-409.4 | `scripts/irb-shots/` (fixture, shot list, capture, report); `docs/irb/figures.md` | ✅ Complete (Phases 40, 43) |
+| REQ              | Design Components                                                                                                                                                                                                                                                         | Status                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| REQ-201..203     | Manual Mode:`createManualSession` resolver, UI                                                                                                                                                                                                                          | ✅ Complete                 |
+| REQ-204..206     | `SetupPanel.tsx` `useSearchParams()` toggle ↔ URL sync; default to `manual`; internal link hygiene                                                                                                                                                                 | 📋 Planned (Phase 26)       |
+| REQ-301..304     | Batch Mode:`createBatchSessions` resolver, UI                                                                                                                                                                                                                           | ✅ Complete                 |
+| REQ-306..309     | Mixed Mode:`createMixedGroup`, `startMixedSession` resolvers, `MixedModeConfig`                                                                                                                                                                                     | ✅ Complete                 |
+| REQ-312          | `SessionGroup.config` conditional required validators, `GroupConfigInput` non-nullable fields, TypeScript types                                                                                                                                                       | 🔧 In Progress (Phase 24)   |
+| REQ-310          | Scenario heatmap visualization                                                                                                                                                                                                                                            | ⏸️ Deferred               |
+| REQ-321          | `Scenario` model with independent collection                                                                                                                                                                                                                            | ✅ Complete                 |
+| REQ-322          | `Session` model with `scenarioIds` reference array                                                                                                                                                                                                                    | ✅ Complete                 |
+| REQ-323          | Unified `startSurvey`, `saveSurveyAnswer`, `completeSurvey`                                                                                                                                                                                                         | ✅ Complete                 |
+| REQ-401..405     | Survey flow: routing, response capture, completion                                                                                                                                                                                                                        | ✅ Complete                 |
+| REQ-308          | `saveSurveyAnswer` atomically increments `Scenario.responseCount`                                                                                                                                                                                                     | ✅ Complete                 |
+| REQ-309          | `completeSurvey` checks scenario-level completion                                                                                                                                                                                                                       | ✅ Complete                 |
+| REQ-340..342     | Submission progress tracking in admin history table                                                                                                                                                                                                                       | 📋 Planned (Phase 27)       |
+| REQ-351..354     | `Submission.isInvalid` field, `invalidateSubmission` mutation, cascading `submissionCount` / `responseCount` corrections, admin UI filter                                                                                                                         | 📋 Planned (Phase 30)       |
+| REQ-405.1        | Complete network history display in survey introduction                                                                                                                                                                                                                   | 📋 Planned                  |
+| REQ-406          | `COLORS.rolePartnerHighlight` token in `constants.ts`; three color references in `NetworkGraph.tsx` (ring stroke, glow aura, badge fill)                                                                                                                            | 📋 Planned (Phase 34)       |
+| REQ-408          | `utils/payment.js`; `Submission.realisedPoints`/`payoutNtd`; `drawRealisedRound` persistence + backfill; `requireAdmin` + `submissionsByGroup`; `SurveyOutro` load/error flow and payment card; `SurveyIntro` step 7; `GroupDetailView` Export Payments | ✅ Complete (Phase 41)      |
+| REQ-409          | `GraphLegend` in `SurveyShared.tsx`; captions in `SurveyIntro.tsx`; "?" marker + graph cap in `NetworkGraph.tsx`; scenario grid + legend in `SurveyView.tsx`                                                                                                    | ✅ Complete (Phase 42)      |
+| NFR-7, REQ-409.4 | `scripts/irb-shots/` (fixture, shot list, capture, report); `docs/irb/figures.md`                                                                                                                                                                                     | ✅ Complete (Phases 40, 43) |
 
 ---
 
@@ -1869,23 +1877,23 @@ async function generateFingerprint(): Promise<string> {
       console.log('[Fingerprint] DNT enabled, using anonymous mode');
       return generateRandomId('dnt');
     }
-    
+  
     // Initialize FingerprintJS
     const fp = await FingerprintJS.load({
       monitoring: false  // Disable telemetry for privacy
     });
-    
+  
     // Get fingerprint
     const result = await fp.get();
-    
+  
     // Confidence check
     if (result.confidence.score < 0.5) {
       console.warn('[Fingerprint] Low confidence, using hybrid ID');
       return `fp-${result.visitorId.substring(0, 8)}-${generateRandomId('hybrid').substring(0, 8)}`;
     }
-    
+  
     return `fp-${result.visitorId}`;
-    
+  
   } catch (error) {
     console.error('[Fingerprint] Generation failed:', error);
     return generateRandomId('fallback');
@@ -1979,10 +1987,12 @@ Add notice to [`SurveyWelcome.tsx`](../components/SurveyWelcome.tsx):
 #### 4. Database Schema (No Changes Needed)
 
 Fingerprint IDs are stored as regular strings in existing fields:
+
 - `Session.metadata.participantId` (String)
 - `Submission.participantId` (String)
 
 ID format examples:
+
 - Fingerprint-based: `fp-a1b2c3d4e5f6g7h8`
 - DNT fallback: `dnt-a1b2c3d4e5f6g7h8`
 - Error fallback: `fallback-a1b2c3d4e5f6g7h8`
@@ -1990,29 +2000,32 @@ ID format examples:
 
 ### Library Choice Analysis
 
-| Library | Pros | Cons | Recommendation |
-|---------|------|------|----------------|
-| **FingerprintJS (open-source)** | Free, privacy-friendly, good accuracy (90-95%) | Lower accuracy than Pro version | ✅ **Recommended** for academic use |
-| **Fingerprint Pro (commercial)** | Higher accuracy (99.5%), server-side verification | $200/month, overkill for research | ❌ Not cost-effective |
-| **Custom implementation** | Full control, no dependencies | Complex, maintenance burden, lower accuracy | ❌ Not recommended |
+| Library                                | Pros                                              | Cons                                        | Recommendation                           |
+| -------------------------------------- | ------------------------------------------------- | ------------------------------------------- | ---------------------------------------- |
+| **FingerprintJS (open-source)**  | Free, privacy-friendly, good accuracy (90-95%)    | Lower accuracy than Pro version             | ✅**Recommended** for academic use |
+| **Fingerprint Pro (commercial)** | Higher accuracy (99.5%), server-side verification | $200/month, overkill for research           | ❌ Not cost-effective                    |
+| **Custom implementation**        | Full control, no dependencies                     | Complex, maintenance burden, lower accuracy | ❌ Not recommended                       |
 
 **Decision**: Use open-source FingerprintJS v3 (MIT license)
 
 ### Implementation Phases
 
 #### Phase 21: Fingerprinting Core (1-2 days)
+
 - Install `@fingerprintjs/fingerprintjs` package
 - Refactor `utils/participantId.ts` with fingerprinting
 - Add privacy notices to survey welcome page
 - Handle DNT headers and error fallbacks
 
 #### Phase 22: Testing & Validation (1 day)
+
 - Test fingerprint stability across sessions
 - Test fallback scenarios (DNT, errors, low confidence)
 - Verify existing Mixed Mode flows still work
 - Performance testing (<100ms fingerprint generation)
 
 #### Phase 23: Migration Strategy (if needed)
+
 - Existing random IDs can coexist with fingerprint IDs
 - No database migration needed (both are strings)
 - Admin can filter by ID prefix to analyze adoption
@@ -2027,11 +2040,13 @@ ID format examples:
 ### Privacy & Compliance
 
 ✅ **Compliant with**:
+
 - GDPR (no PII, transparent disclosure)
 - CCPA (no sale of data, opt-out via DNT)
 - Research ethics (informed consent via notice)
 
 ❌ **Does NOT**:
+
 - Track users across websites
 - Collect biometric data
 - Store raw fingerprint components
@@ -2040,6 +2055,7 @@ ID format examples:
 ### Monitoring & Analytics
 
 Add optional tracking in Admin UI:
+
 - Count of fingerprint-based vs. fallback IDs
 - Fingerprint collision rate (multiple participants with same ID)
 - DNT opt-out rate
@@ -2078,6 +2094,7 @@ interface Session {
 ### Progress Calculation
 
 **Progress Formula**:
+
 ```
 answeredCount = submission.results.length
 totalCount = session.scenarioIds.length (or session.scenarios.length if populated)
@@ -2085,6 +2102,7 @@ progressPercent = (answeredCount / totalCount) × 100
 ```
 
 **Stage Detection Logic**:
+
 ```typescript
 function getSubmissionStage(submission: Submission, totalScenarios: number): StageInfo {
   if (submission.isCompleted) {
@@ -2117,6 +2135,7 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
 ### UI Implementation in HistoryTable.tsx
 
 **Current Structure** (lines 136-209):
+
 ```tsx
 <tr className="bg-emerald-50/20">
   <td colSpan={10} className="px-4 py-4">
@@ -2145,6 +2164,7 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
 ```
 
 **Enhanced Structure** (proposed):
+
 ```tsx
 <tr className="bg-emerald-50/20">
   <td colSpan={10} className="px-4 py-4">
@@ -2163,11 +2183,11 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
           const totalScenarios = s.scenarios?.length || s.scenarioIds?.length || 0;
           const answeredCount = sub.results?.length || 0;
           const stageInfo = getSubmissionStage(sub, totalScenarios);
-          
+        
           return (
             <tr>
               <td>{sub._id}</td>
-              
+            
               {/* Status Badge */}
               <td>
                 {sub.isCompleted ? (
@@ -2176,7 +2196,7 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
                   <span className="bg-amber-100 text-amber-800">Incomplete</span>
                 )}
               </td>
-              
+            
               {/* NEW: Progress Column */}
               <td>
                 <div className="flex flex-col gap-1">
@@ -2184,7 +2204,7 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
                   <span className="text-xs font-medium text-gray-700">
                     {stageInfo.label}
                   </span>
-                  
+                
                   {/* Progress Bar (only for incomplete) */}
                   {!sub.isCompleted && (
                     <div className="flex items-center gap-2">
@@ -2206,7 +2226,7 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
                   )}
                 </div>
               </td>
-              
+            
               <td>{new Date(sub.createdAt).toLocaleString()}</td>
               <td>{sub.updatedAt ? new Date(sub.updatedAt).toLocaleString() : '-'}</td>
             </tr>
@@ -2221,6 +2241,7 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
 ### Visual Design Mockup
 
 **Before** (current):
+
 ```
 ┌─────────────────────────────────────────────────────────┐
 │ ID          │ Status      │ Start Time   │ End Time     │
@@ -2231,6 +2252,7 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
 ```
 
 **After** (enhanced):
+
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ ID          │ Status      │ Progress                │ Start    │ End      │
@@ -2245,11 +2267,11 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
 
 ### Color Coding Strategy
 
-| Progress % | Color | Tailwind Classes | Interpretation |
-|-----------|-------|------------------|----------------|
-| 100% (completed) | Green | `bg-green-500` | Submission complete |
-| 50-99% | Amber | `bg-amber-500` | Good progress, likely to complete |
-| 0-49% | Red | `bg-red-500` | Low progress, may be abandoned |
+| Progress %       | Color | Tailwind Classes | Interpretation                    |
+| ---------------- | ----- | ---------------- | --------------------------------- |
+| 100% (completed) | Green | `bg-green-500` | Submission complete               |
+| 50-99%           | Amber | `bg-amber-500` | Good progress, likely to complete |
+| 0-49%            | Red   | `bg-red-500`   | Low progress, may be abandoned    |
 
 ### Performance Considerations
 
@@ -2259,21 +2281,21 @@ function getSubmissionStage(submission: Submission, totalScenarios: number): Sta
 
 ### Implementation Impact
 
-| Aspect | Details |
-|--------|---------|
-| **Files changed** | 1 file ([`components/HistoryTable.tsx`](../components/HistoryTable.tsx)) |
-| **Lines modified** | ~40 lines (add progress column and calculation logic) |
-| **Data model changes** | None |
-| **API changes** | None |
-| **Breaking changes** | None (purely additive UI enhancement) |
+| Aspect                       | Details                                                                 |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| **Files changed**      | 1 file ([`components/HistoryTable.tsx`](../components/HistoryTable.tsx)) |
+| **Lines modified**     | ~40 lines (add progress column and calculation logic)                   |
+| **Data model changes** | None                                                                    |
+| **API changes**        | None                                                                    |
+| **Breaking changes**   | None (purely additive UI enhancement)                                   |
 
 ### Traceability
 
-| REQ | Design Section | Implementation |
-|-----|----------------|----------------|
+| REQ     | Design Section                              | Implementation                                 |
+| ------- | ------------------------------------------- | ---------------------------------------------- |
 | REQ-341 | Progress calculation logic, Stage detection | `HistoryTable.tsx` enhanced submission table |
 | REQ-342 | Color coding strategy, Visual design mockup | Progress bar rendering with conditional colors |
-| REQ-343 | N/A — deferred | Not implemented in Phase 27 |
+| REQ-343 | N/A — deferred                             | Not implemented in Phase 27                    |
 
 ---
 
@@ -2287,11 +2309,11 @@ The partner node ("搭檔") in the experiment network graph currently renders wi
 
 ### Current Color Scheme
 
-| Token | Value | Usage |
-|-------|-------|-------|
-| `COLORS.highlight` | `#f59e0b` (amber-500) | Focal node ring stroke, glow aura, badge fill |
-| `COLORS.roleOpponent` | `#374151` (gray-700) | **Partner node** ring stroke and glow aura — **TO CHANGE** |
-| `COLORS.rolePartner` | `#6b7280` (gray-500) | **Partner node** badge fill — **TO CHANGE** |
+| Token                   | Value                   | Usage                                                                   |
+| ----------------------- | ----------------------- | ----------------------------------------------------------------------- |
+| `COLORS.highlight`    | `#f59e0b` (amber-500) | Focal node ring stroke, glow aura, badge fill                           |
+| `COLORS.roleOpponent` | `#374151` (gray-700)  | **Partner node** ring stroke and glow aura — **TO CHANGE** |
+| `COLORS.rolePartner`  | `#6b7280` (gray-500)  | **Partner node** badge fill — **TO CHANGE**                |
 
 ### New Color Scheme
 
@@ -2337,12 +2359,12 @@ roleFill = COLORS.rolePartnerHighlight;
 
 ### Visual Comparison
 
-| Element | Before | After |
-|---------|--------|-------|
-| Partner ring stroke | `#374151` gray-700 (very dark, low contrast) | `#f472b6` pink-400 (vibrant, high contrast) |
-| Partner glow aura | `#374151` gray-700 | `#f472b6` pink-400 |
-| Partner badge fill | `#6b7280` gray-500 | `#f472b6` pink-400 |
-| Focal ring/glow/badge | `#f59e0b` amber-500 | `#f59e0b` amber-500 (unchanged) |
+| Element               | Before                                         | After                                         |
+| --------------------- | ---------------------------------------------- | --------------------------------------------- |
+| Partner ring stroke   | `#374151` gray-700 (very dark, low contrast) | `#f472b6` pink-400 (vibrant, high contrast) |
+| Partner glow aura     | `#374151` gray-700                           | `#f472b6` pink-400                          |
+| Partner badge fill    | `#6b7280` gray-500                           | `#f472b6` pink-400                          |
+| Focal ring/glow/badge | `#f59e0b` amber-500                          | `#f59e0b` amber-500 (unchanged)             |
 
 ### Design Rationale
 
@@ -2354,13 +2376,13 @@ The focal node ("您") and partner node ("搭檔") are the two nodes a participa
 
 ### Implementation Impact
 
-| Aspect | Details |
-|--------|---------|
-| **Files changed** | 2 files: `constants.ts`, `components/NetworkGraph.tsx` |
-| **Lines changed** | ~4 lines total |
-| **Backend changes** | None |
-| **Data model changes** | None |
-| **Breaking changes** | None — `roleOpponent` and `rolePartner` tokens preserved |
+| Aspect                       | Details                                                      |
+| ---------------------------- | ------------------------------------------------------------ |
+| **Files changed**      | 2 files:`constants.ts`, `components/NetworkGraph.tsx`    |
+| **Lines changed**      | ~4 lines total                                               |
+| **Backend changes**    | None                                                         |
+| **Data model changes** | None                                                         |
+| **Breaking changes**   | None —`roleOpponent` and `rolePartner` tokens preserved |
 
 **Maps to**: REQ-406
 
@@ -2384,6 +2406,7 @@ function isChromeBrowser(): boolean {
 ```
 
 **Why this rule:**
+
 - `Chrome/` — present in Chrome, Brave, and all Chromium-based browsers
 - `Edg/` — present in Microsoft Edge; excluded
 - `OPR/` — present in Opera; excluded
@@ -2443,13 +2466,13 @@ Using `useState(true)` as the default avoids a flash of the warning during hydra
 
 ### Implementation Impact
 
-| Aspect | Details |
-|--------|---------|
-| **Files changed** | 1 file: [`components/SurveyWelcome.tsx`](../components/SurveyWelcome.tsx) |
-| **Lines added** | ~25 lines |
-| **Backend changes** | None |
-| **Breaking changes** | None |
-| **Test impact** | All Chrome-based testing environments unaffected |
+| Aspect                     | Details                                                                 |
+| -------------------------- | ----------------------------------------------------------------------- |
+| **Files changed**    | 1 file:[`components/SurveyWelcome.tsx`](../components/SurveyWelcome.tsx) |
+| **Lines added**      | ~25 lines                                                               |
+| **Backend changes**  | None                                                                    |
+| **Breaking changes** | None                                                                    |
+| **Test impact**      | All Chrome-based testing environments unaffected                        |
 
 **Maps to**: REQ-415
 
@@ -2458,6 +2481,7 @@ Using `useState(true)` as the default avoids a flash of the warning during hydra
 ## Next Steps
 
 ### Completed ✅
+
 - Phase 12-14: Backend refactor (data models, GraphQL API, utils)
 - Phase 15-16: Frontend refactor (Admin UI, Survey flow)
 - Legacy API removal
@@ -2466,14 +2490,17 @@ Using `useState(true)` as the default avoids a flash of the warning during hydra
 - Scenario schema refinement
 
 ### In Progress 🔄
+
 - **Phase 21-23**: Device fingerprinting implementation (REQ-311)
 
 ### Remaining 🟡
+
 - **REQ-310**: Scenario completion heatmap for Mixed Mode groups
 - Frontend test updates for new API
 - Performance optimization if needed at scale
 
 ### Future Enhancements 💡
+
 - Real-time admin dashboards
 - Multi-language support (i18n expansion)
 - Email verification as additional layer (post-fingerprinting)
@@ -2491,6 +2518,7 @@ Replace the current session-level CSV export (which only includes session metada
 ### Background
 
 The current `handleExportCSV` function in [`GroupDetailView.tsx`](../components/GroupDetailView.tsx:187-215) exports only session-level metadata (session ID, focal/opponent nodes, progress, survey URL). Researchers need the actual participant response data including:
+
 - Individual cooperation probability answers for each scenario
 - Complete scenario configuration (active edges, edge states)
 - Participant demographics
@@ -2502,6 +2530,7 @@ The current `handleExportCSV` function in [`GroupDetailView.tsx`](../components/
 **Choice**: CSV uses "long format" where each row represents one participant's response to one scenario.
 
 **Rationale**:
+
 - **Analysis-friendly**: Standard format for R (`tidyverse`), Python (`pandas`), and SQL databases
 - **Flexible filtering**: Easy to filter by scenario, participant, or time range
 - **Scenario details included**: Each row contains complete scenario configuration (no need for joins)
@@ -2513,30 +2542,30 @@ The current `handleExportCSV` function in [`GroupDetailView.tsx`](../components/
 
 #### CSV Column Specification (22 columns)
 
-| Column | Data Source | Type | Example | Notes |
-|---|---|---|---|---|
-| `Group Name` | `SessionGroup.name` or "Standalone Session" | string | "政治網絡實驗 2026-05" | Empty if `groupId` is null |
-| `Group ID` | `SessionGroup._id` | string (UUID) | "abc123..." | Empty if standalone |
-| `Session ID` | `Session._id` | string (UUID) | "def456..." | Always present |
-| `Submission ID` | `Submission._id` | string (UUID) | "ghi789..." | Always present |
-| `Participant ID` | `Submission.participantId` | string or empty | "fp_a1b2c3..." | May be null for Manual Mode |
-| `Scenario ID` | `Scenario._id` | string (UUID) | "jkl012..." | Always present |
-| `Scenario Index` | `Scenario.scenarioIndex` | integer | `0`, `42` | Position in design matrix |
-| `Focal Node` | `Scenario.focalNode` | string | "KMT1" | Agent ID format |
-| `Opponent Node` | `Scenario.opponentNode` | string | "DPP3" | Agent ID format |
-| `Active Edges` | `Scenario.activeEdgeIds.join('; ')` | string | "KMT1→DPP3; KMT2→DPP4" | Semicolon-separated edge names |
-| `Edge Count (k)` | `Scenario.activeEdgeIds.length` | integer | `2`, `5` | Number of active edges |
-| `Edge States (JSON)` | `JSON.stringify(Scenario.edgeStates)` | JSON string | `{"KMT1→DPP3":"give",...}` | Full edge state mapping |
-| `Cooperation Probability` | `SurveyResult.cooperationProbability` | float | `0.65`, `0.0`, `1.0` | Range [0.0, 1.0] |
-| `Response Time (ms)` | `SurveyResult.responseTime` | integer or empty | `3542` | May be null if not recorded |
-| `Answered At` | `SurveyResult.answeredAt` | ISO timestamp | "2026-05-06T12:34:56.789Z" | UTC timezone |
-| `Age` | `Submission.demographics.age` | integer or empty | `25`, `42` | Repeated for all rows of one submission |
-| `Gender` | `Submission.demographics.gender` | string or empty | "male", "female", "other" | Repeated for all rows |
-| `Education` | `Submission.demographics.education` | string or empty | "bachelor", "master" | Repeated for all rows |
-| `Submission Completed` | `Submission.isCompleted` | boolean | `true`, `false` | Repeated for all rows |
-| `Submission Invalid` | `Submission.isInvalid` | boolean | `true`, `false` | Repeated for all rows, defaults to `false` |
-| `Submission Created At` | `Submission.createdAt` | ISO timestamp | "2026-05-06T12:30:00.000Z" | Repeated for all rows |
-| `Submission Completed At` | `Submission.completedAt` | ISO timestamp or empty | "2026-05-06T12:45:00.000Z" | May be null if not completed |
+| Column                      | Data Source                                   | Type                   | Example                       | Notes                                        |
+| --------------------------- | --------------------------------------------- | ---------------------- | ----------------------------- | -------------------------------------------- |
+| `Group Name`              | `SessionGroup.name` or "Standalone Session" | string                 | "政治網絡實驗 2026-05"        | Empty if `groupId` is null                 |
+| `Group ID`                | `SessionGroup._id`                          | string (UUID)          | "abc123..."                   | Empty if standalone                          |
+| `Session ID`              | `Session._id`                               | string (UUID)          | "def456..."                   | Always present                               |
+| `Submission ID`           | `Submission._id`                            | string (UUID)          | "ghi789..."                   | Always present                               |
+| `Participant ID`          | `Submission.participantId`                  | string or empty        | "fp_a1b2c3..."                | May be null for Manual Mode                  |
+| `Scenario ID`             | `Scenario._id`                              | string (UUID)          | "jkl012..."                   | Always present                               |
+| `Scenario Index`          | `Scenario.scenarioIndex`                    | integer                | `0`, `42`                 | Position in design matrix                    |
+| `Focal Node`              | `Scenario.focalNode`                        | string                 | "KMT1"                        | Agent ID format                              |
+| `Opponent Node`           | `Scenario.opponentNode`                     | string                 | "DPP3"                        | Agent ID format                              |
+| `Active Edges`            | `Scenario.activeEdgeIds.join('; ')`         | string                 | "KMT1→DPP3; KMT2→DPP4"      | Semicolon-separated edge names               |
+| `Edge Count (k)`          | `Scenario.activeEdgeIds.length`             | integer                | `2`, `5`                  | Number of active edges                       |
+| `Edge States (JSON)`      | `JSON.stringify(Scenario.edgeStates)`       | JSON string            | `{"KMT1→DPP3":"give",...}` | Full edge state mapping                      |
+| `Cooperation Probability` | `SurveyResult.cooperationProbability`       | float                  | `0.65`, `0.0`, `1.0`    | Range [0.0, 1.0]                             |
+| `Response Time (ms)`      | `SurveyResult.responseTime`                 | integer or empty       | `3542`                      | May be null if not recorded                  |
+| `Answered At`             | `SurveyResult.answeredAt`                   | ISO timestamp          | "2026-05-06T12:34:56.789Z"    | UTC timezone                                 |
+| `Age`                     | `Submission.demographics.age`               | integer or empty       | `25`, `42`                | Repeated for all rows of one submission      |
+| `Gender`                  | `Submission.demographics.gender`            | string or empty        | "male", "female", "other"     | Repeated for all rows                        |
+| `Education`               | `Submission.demographics.education`         | string or empty        | "bachelor", "master"          | Repeated for all rows                        |
+| `Submission Completed`    | `Submission.isCompleted`                    | boolean                | `true`, `false`           | Repeated for all rows                        |
+| `Submission Invalid`      | `Submission.isInvalid`                      | boolean                | `true`, `false`           | Repeated for all rows, defaults to `false` |
+| `Submission Created At`   | `Submission.createdAt`                      | ISO timestamp          | "2026-05-06T12:30:00.000Z"    | Repeated for all rows                        |
+| `Submission Completed At` | `Submission.completedAt`                    | ISO timestamp or empty | "2026-05-06T12:45:00.000Z"    | May be null if not completed                 |
 
 #### Row Generation Rules
 
@@ -2554,6 +2583,7 @@ Modify [`GroupDetailView.tsx`](../components/GroupDetailView.tsx:187-215) `handl
 #### Required Data
 
 The export needs to join across four collections:
+
 1. **SessionGroup** — for group name (or null)
 2. **Session** — already loaded in component state
 3. **Submission** — already loaded in component state via GraphQL query
@@ -2562,6 +2592,7 @@ The export needs to join across four collections:
 #### Data Loading Strategy
 
 **Option A: Frontend join** (recommended for Phase 31)
+
 - Use existing `submissions` state (already loaded for display)
 - Each submission already has `results` array with `scenarioId` references
 - Load all referenced scenarios in a single GraphQL query: `scenarios(ids: [...])`
@@ -2571,6 +2602,7 @@ The export needs to join across four collections:
 **Con**: Additional network round-trip for scenario data
 
 **Option B: Backend resolver**
+
 - Add new GraphQL query `exportSubmissionData(groupId: ID!)`
 - Resolver performs MongoDB aggregation pipeline with `$lookup` joins
 - Returns pre-joined flat data structure
@@ -2585,6 +2617,7 @@ The export needs to join across four collections:
 Active edges are stored as IDs (e.g., `["KMT1→DPP3", "KMT2→DPP4"]`). The CSV should display human-readable edge names.
 
 **Approach**: Reuse existing helper functions from `GroupDetailView.tsx`:
+
 - Import `EDGES` from [`constants.ts`](../constants.ts)
 - Edge ID format is already `"{source}→{target}"`, so it's human-readable as-is
 - No additional transformation needed
@@ -2618,7 +2651,7 @@ for (const submission of submissions) {
   // For each answer in this submission
   for (const result of submission.results) {
     const scenario = scenariosMap.get(result.scenarioId); // Pre-loaded scenario lookup
-    
+  
     if (!scenario) {
       // Handle deleted scenario case
       rows.push({
@@ -2631,7 +2664,7 @@ for (const submission of submissions) {
       });
       continue;
     }
-    
+  
     rows.push({
       "Group Name": groupName,
       "Group ID": groupId,
@@ -2719,19 +2752,20 @@ query GetScenariosForExport($ids: [ID!]!) {
 ### Testing Strategy
 
 1. **Unit tests**:
+
    - CSV escaping logic (commas, quotes, newlines)
    - Empty submission handling
    - Missing/deleted scenario handling
    - Filename sanitization
-
 2. **Integration tests**:
+
    - Export from Manual Mode session (single session, multiple submissions)
    - Export from Batch Mode group (multiple sessions)
    - Export from Mixed Mode group (dynamic sessions, 1:1 session-submission)
    - Verify row count: sum of all `submission.results.length` across group
    - Verify UTF-8 BOM presence (open in Excel, check Chinese characters render correctly)
-
 3. **Data validation**:
+
    - Import CSV into R/Python and verify:
      - All cooperation probabilities are in [0, 1]
      - All timestamps are valid ISO format
@@ -2741,22 +2775,23 @@ query GetScenariosForExport($ids: [ID!]!) {
 ### Edge Cases
 
 1. **Submission with no answers** (user created entry but answered nothing)
+
    - Generate 1 row with empty scenario fields
    - Preserve submission metadata (ID, created timestamp, demographics if filled)
-
 2. **Deleted scenario** (scenario referenced in `results[]` but removed from database)
+
    - Generate row with `Scenario ID` but mark detail fields as "DELETED"
    - Log warning to console: "Scenario {id} referenced in submission but not found"
-
 3. **Invalid submission**
+
    - Include in export (don't filter out)
    - `Submission Invalid` column explicitly marks it for researcher's filtering decision
-
 4. **Mixed Mode with partial completion**
+
    - Only scenarios in `results[]` are exported (not all scenarios assigned to session)
    - Matches actual data collected, not theoretical assignment
-
 5. **Very large exports** (>10,000 rows)
+
    - May cause browser memory pressure
    - Consider showing progress indicator during CSV generation
    - Future: stream to file or backend-generated download
@@ -2796,18 +2831,19 @@ None. This is a new feature, not a schema change. Existing data is read-only for
 
 ### Step Renumbering
 
-| Old step | New step | Content |
-|----------|----------|---------|
-| 1 | 1 | 報名代碼確認 (unchanged) |
-| — | **2** | **Debrief: 每回合決策結果 + 實現回合 + 金額** |
-| 2 | 3 | Email 收集 |
-| 3 | 4 | 完成頁 |
+| Old step | New step    | Content                                             |
+| -------- | ----------- | --------------------------------------------------- |
+| 1        | 1           | 報名代碼確認 (unchanged)                            |
+| —       | **2** | **Debrief: 每回合決策結果 + 實現回合 + 金額** |
+| 2        | 3           | Email 收集                                          |
+| 3        | 4           | 完成頁                                              |
 
 ### Backend: `drawRealisedRound` Resolver (`backend/graphql/resolvers.js`)
 
 Called once when the participant reaches step 2 ([`SurveyOutro.tsx`](../components/SurveyOutro.tsx)). Two responsibilities:
 
 **1. Draw which round is realised (paid out):**
+
 ```js
 const drawnIndex = Math.floor(Math.random() * totalRounds); // uniform over answered rounds
 ```
@@ -2909,11 +2945,11 @@ const points = myGive && oppGive ? 2 : !myGive && oppGive ? 3 : myGive && !oppGi
 
 ### Overview
 
-| IRB comment | Design response | Phase |
-|-------------|-----------------|-------|
-| 1.「適度調整圖片尺寸及解析度，並補充相對應的說明，以利參與者理解欲傳達的訊息及內容。」 | `GraphLegend` explains every graph encoding; captions under the intro figures; larger "?" markers, a wider scenario graph and a readable intro list; 2× DPR screenshots with a caption index for the IRB packet | 42, 43 |
-| 2.「確認點數與實際報酬的換算。」 | One payment module; payout computed and persisted on the server; consistent rate / range / example / payment form in the intro, debrief and email step; payment ledger export; admin-only access to participant email | 41 |
-| (Requested by the research team) before/after evidence for every edit | Deterministic capture tooling + PDF report | 40, 43 |
+| IRB comment                                                                            | Design response                                                                                                                                                                                                       | Phase  |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| 1.「適度調整圖片尺寸及解析度，並補充相對應的說明，以利參與者理解欲傳達的訊息及內容。」 | `GraphLegend` explains every graph encoding; captions under the intro figures; larger "?" markers, a wider scenario graph and a readable intro list; 2× DPR screenshots with a caption index for the IRB packet    | 42, 43 |
+| 2.「確認點數與實際報酬的換算。」                                                       | One payment module; payout computed and persisted on the server; consistent rate / range / example / payment form in the intro, debrief and email step; payment ledger export; admin-only access to participant email | 41     |
+| (Requested by the research team) before/after evidence for every edit                  | Deterministic capture tooling + PDF report                                                                                                                                                                            | 40, 43 |
 
 **Why the figures were hard to read but never "low resolution" in the app:** every participant-facing figure (`NetworkGraph`, `InteractiveInlineEdge`, `MiniAvatar`) is inline SVG, so it scales without blur. The resolution problem the IRB saw comes from raster screenshots in the application packet, and is solved by Phase 43's 2× DPR captures. The size problem is real in the app and is solved by Phase 42.
 
@@ -2928,12 +2964,12 @@ All tooling lives in `scripts/irb-shots/` and never changes the app bundle. It u
 - `playwright-core` — drives the locally installed Google Chrome (`channel: 'chrome'`), so no browser download is needed and screenshots use the same browser participants are required to use (REQ-415).
 - `mongodb-memory-server` — a throwaway in-memory MongoDB, so capture runs never touch the study database. Setting `IRB_SHOTS_MONGODB_URI` points the tooling at an existing dev database instead; the study database must never be used.
 
-| File | Responsibility |
-|------|----------------|
-| `fixture.mjs` | Fixed IDs and documents; `seedFixture()` inserts them through the app's own Mongoose models |
-| `shots.mjs` | The edit-part catalog (A1–A6, B1–B3) and the shot list shared by the capture and report scripts |
-| `capture.mjs` | Starts the DB and the built app, applies the fixture, captures every shot at both viewports, writes `meta.json` and text evidence |
-| `build-report.mjs` | Pairs before/after images, checks coverage, renders HTML and prints the PDF |
+| File                 | Responsibility                                                                                                                      |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `fixture.mjs`      | Fixed IDs and documents;`seedFixture()` inserts them through the app's own Mongoose models                                        |
+| `shots.mjs`        | The edit-part catalog (A1–A6, B1–B3) and the shot list shared by the capture and report scripts                                   |
+| `capture.mjs`      | Starts the DB and the built app, applies the fixture, captures every shot at both viewports, writes `meta.json` and text evidence |
+| `build-report.mjs` | Pairs before/after images, checks coverage, renders HTML and prints the PDF                                                         |
 
 **npm scripts:** `npm run irb:shots -- --label before|after` builds `dist/` from the working tree and captures it; `npm run irb:report` builds the PDF from the two captured sets.
 
@@ -2949,14 +2985,14 @@ node scripts/irb-shots/capture.mjs --label before --app <dir>
 
 #### Fixture (identical in every run)
 
-| Document | Key fields |
-|----------|-----------|
-| `SessionGroup` `irb-fixture-group` | Mixed-mode group (so the admin page loads submissions on mount): name「IRB 截圖測試組」; `maxK` 3, `scenariosPerSession` 3, `targetSizePerScenario` 5; focal KMT1, opponent DPP3 |
-| `Scenario` `irb-fixture-scn-1..3` | 3 active edges each with fixed `edgeStates`; `scenarioIndex` 0..2 |
-| `Session` `irb-fixture-session` | The in-progress participant's session (all participant screens) |
-| `Session` `irb-fixture-session-done` | The completed participant's session |
-| `Submission` `6a1f0000000000000000a001` (live) | In progress; 3 answers; persisted draw: `realisedRoundIndex` 1, `myDecisions` [true, **false**, true], `opponentDecisions` [false, **true**, true] → round 2 is 您 不給 / 搭檔 給 → **3 點** |
-| `Submission` `6a1f0000000000000000a002` (done) | Completed; registration code `A1B2C3` in `demographics.gender`, email `participant@example.com` in `demographics.education`; draw: round 1 both give → 2 點 (feeds the payment ledger and evidence E1) |
+| Document                                           | Key fields                                                                                                                                                                                                            |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SessionGroup` `irb-fixture-group`             | Mixed-mode group (so the admin page loads submissions on mount): name「IRB 截圖測試組」;`maxK` 3, `scenariosPerSession` 3, `targetSizePerScenario` 5; focal KMT1, opponent DPP3                                 |
+| `Scenario` `irb-fixture-scn-1..3`              | 3 active edges each with fixed `edgeStates`; `scenarioIndex` 0..2                                                                                                                                                 |
+| `Session` `irb-fixture-session`                | The in-progress participant's session (all participant screens)                                                                                                                                                       |
+| `Session` `irb-fixture-session-done`           | The completed participant's session                                                                                                                                                                                   |
+| `Submission` `6a1f0000000000000000a001` (live) | In progress; 3 answers; persisted draw:`realisedRoundIndex` 1, `myDecisions` [true, **false**, true], `opponentDecisions` [false, **true**, true] → round 2 is 您 不給 / 搭檔 給 → **3 點** |
+| `Submission` `6a1f0000000000000000a002` (done) | Completed; registration code `A1B2C3` in `demographics.gender`, email `participant@example.com` in `demographics.education`; draw: round 1 both give → 2 點 (feeds the payment ledger and evidence E1)       |
 
 `Submission._id` is an ObjectId in the schema, so its fixed IDs are 24-character hex strings. Documents are validated against the app's schemas and written through the raw collections, so the fixed `createdAt`/`updatedAt` survive.
 
@@ -2979,24 +3015,24 @@ The fixture submissions are seeded **without** `realisedPoints`/`payoutNtd` (the
 
 #### Shot list
 
-| ID | Screen / state | Edit parts | IRB |
-|----|----------------|------------|-----|
-| S01 | `/survey/intro/0` roles & groups | B1 B2 | 1 |
-| S02 | `/survey/intro/2` interaction records | B1 B2 B3 | 1 |
-| S03 | `/survey/intro/3` tip 1, "?" not clicked | B2 B3 | 1 |
-| S04 | `/survey/intro/3` tip 1, revealed | B2 B3 | 1 |
-| S05 | `/survey/intro/4` tip 2, "?" not clicked | B1 B2 B3 | 1 |
-| S06 | `/survey/intro/5` tip 3, slider set to 70 | B1 B2 | 1 |
-| S07 | `/survey/intro/7` payment explanation | A1 A4 | 2 |
-| S08 | `/survey/scenarios/0` nothing revealed | B1 B3 | 1 |
-| S09 | `/survey/scenarios/0` all revealed | B1 B3 | 1 |
-| S10 | `/survey/scenarios/0` deciding, slider set to 70 | B1 B3 | 1 |
-| S11 | `/survey/outro/2` debrief with the fixed draw | A1 A2 A3 A4 | 2 |
-| S12 | `/survey/outro/2` while every debrief request fails (`page.route` abort) | A3 | 2 |
-| S13 | `/survey/outro/3` email step | A4 | 2 |
-| S14 | `/admin/view/batch/irb-fixture-group` (desktop only) | A5 | 2 |
-| E1 | Unauthenticated `recentSubmissions` query (text evidence, emails redacted) | A6 | 2 |
-| E2 | Payments CSV downloaded from S14 ("after" only) | A2 A5 | 2 |
+| ID  | Screen / state                                                               | Edit parts  | IRB |
+| --- | ---------------------------------------------------------------------------- | ----------- | --- |
+| S01 | `/survey/intro/0` roles & groups                                           | B1 B2       | 1   |
+| S02 | `/survey/intro/2` interaction records                                      | B1 B2 B3    | 1   |
+| S03 | `/survey/intro/3` tip 1, "?" not clicked                                   | B2 B3       | 1   |
+| S04 | `/survey/intro/3` tip 1, revealed                                          | B2 B3       | 1   |
+| S05 | `/survey/intro/4` tip 2, "?" not clicked                                   | B1 B2 B3    | 1   |
+| S06 | `/survey/intro/5` tip 3, slider set to 70                                  | B1 B2       | 1   |
+| S07 | `/survey/intro/7` payment explanation                                      | A1 A4       | 2   |
+| S08 | `/survey/scenarios/0` nothing revealed                                     | B1 B3       | 1   |
+| S09 | `/survey/scenarios/0` all revealed                                         | B1 B3       | 1   |
+| S10 | `/survey/scenarios/0` deciding, slider set to 70                           | B1 B3       | 1   |
+| S11 | `/survey/outro/2` debrief with the fixed draw                              | A1 A2 A3 A4 | 2   |
+| S12 | `/survey/outro/2` while every debrief request fails (`page.route` abort) | A3          | 2   |
+| S13 | `/survey/outro/3` email step                                               | A4          | 2   |
+| S14 | `/admin/view/batch/irb-fixture-group` (desktop only)                       | A5          | 2   |
+| E1  | Unauthenticated `recentSubmissions` query (text evidence, emails redacted) | A6          | 2   |
+| E2  | Payments CSV downloaded from S14 ("after" only)                              | A2 A5       | 2   |
 
 Packet-only screens (captured in the "after" run for REQ-409.4, not compared): welcome, intro 1 / 6 / 8, outro 1 / 4.
 
@@ -3107,11 +3143,11 @@ entryId available ─► fetchSubmission(entryId)
 any error ─► error
 ```
 
-| State | Step 2 (debrief) | Step 3 (email) |
-|-------|------------------|----------------|
-| loading | 「載入中...」 | email form with the generic sentence (no amount) |
-| ready | round table + payment card | email form with the amount sentence |
-| error | 「讀取結果失敗」+「重試」button; **no amount, no table** | email form with the generic sentence (no amount) |
+| State   | Step 2 (debrief)                                              | Step 3 (email)                                   |
+| ------- | ------------------------------------------------------------- | ------------------------------------------------ |
+| loading | 「載入中...」                                                 | email form with the generic sentence (no amount) |
+| ready   | round table + payment card                                    | email form with the amount sentence              |
+| error   | 「讀取結果失敗」+「重試」button;**no amount, no table** | email form with the generic sentence (no amount) |
 
 The old fallback (a random draw computed in the browser and never saved) is removed, so no screen can show an amount the researcher has no record of.
 
@@ -3123,12 +3159,12 @@ Intro step 7 「點數兌換報酬說明」:
 - Rate badge: 「1 點 = 新台幣 100 元」
 - Outcome table (same row order as `PayoffMatrix`):
 
-| 您的決定 | 搭檔的決定 | 您得到的點數 | 點數報酬 | 合計（含參與費）— only when fee > 0 |
-|---------|-----------|-------------|---------|-----------------------------------|
-| 不給 | 不給 | 1 點 | 新台幣 100 元 | 新台幣 200 元 |
-| 給 | 不給 | 0 點 | 新台幣 0 元 | 新台幣 100 元 |
-| 不給 | 給 | 3 點 | 新台幣 300 元 | 新台幣 400 元 |
-| 給 | 給 | 2 點 | 新台幣 200 元 | 新台幣 300 元 |
+| 您的決定 | 搭檔的決定 | 您得到的點數 | 點數報酬      | 合計（含參與費）— only when fee > 0 |
+| -------- | ---------- | ------------ | ------------- | ------------------------------------ |
+| 不給     | 不給       | 1 點         | 新台幣 100 元 | 新台幣 200 元                        |
+| 給       | 不給       | 0 點         | 新台幣 0 元   | 新台幣 100 元                        |
+| 不給     | 給         | 3 點         | 新台幣 300 元 | 新台幣 400 元                        |
+| 給       | 給         | 2 點         | 新台幣 200 元 | 新台幣 300 元                        |
 
 - Fee sentence (only when fee > 0): 「完成全部實驗的參與者，另可獲得參與費新台幣 100 元。」
 - Range: fee 0 → 「因此，您的報酬最少為新台幣 0 元，最多為新台幣 300 元。」; fee 100 → 「因此，您的總報酬最少為新台幣 100 元，最多為新台幣 400 元。」
@@ -3137,13 +3173,13 @@ Intro step 7 「點數兌換報酬說明」:
 
 Debrief card (outro step 2):
 
-| Row | Value |
-|-----|-------|
-| 抽中回合 | 第 2 回合 |
-| 點數 | 3 點 |
-| 點數報酬 | 3 點 × 100 = 新台幣 300 元 |
-| 參與費 (only when fee > 0) | 新台幣 100 元 |
-| **合計** | **新台幣 {payoutNtd} 元** |
+| Row                        | Value                           |
+| -------------------------- | ------------------------------- |
+| 抽中回合                   | 第 2 回合                       |
+| 點數                       | 3 點                            |
+| 點數報酬                   | 3 點 × 100 = 新台幣 300 元     |
+| 參與費 (only when fee > 0) | 新台幣 100 元                   |
+| **合計**             | **新台幣 {payoutNtd} 元** |
 
 Note under the amount: see Phase 62 (REQ-408.10).
 
@@ -3170,42 +3206,42 @@ GraphLegend: React.FC<{ items: LegendItem[]; compact?: boolean; className?: stri
 
 Each row = a small inline-SVG swatch drawn with the same `COLORS` tokens as `NetworkGraph` + a bold label + a description (`text-sm`). `compact` switches to a two-column grid with less padding but the same text size.
 
-| Item | Swatch | Label | Description |
-|------|--------|-------|-------------|
-| you | amber ring (`COLORS.highlight`) | 您 | 您本人 |
-| partner | pink ring (`COLORS.rolePartnerHighlight`) | 搭檔 | 與您配對的參與者 |
-| groups | blue + green dots (`COLORS.kmt`, `COLORS.dpp`) | 國民黨／民進黨 | 頭像顏色代表所屬團體 |
-| give | dark label on an arrow (`COLORS.coop`) | 給予 | 箭頭起點的人把點數給了箭頭終點的人 |
-| notGive | light label on an arrow (`COLORS.defect`) | 不給予 | 箭頭起點的人把點數留給自己 |
-| unrevealed | gray dashed line + blue 「?」 | ？ | 尚未查看的互動紀錄，點擊即可顯示 |
-| decision | dashed line from 您 to 搭檔 | 您的決定 | 您這一回合的決定，會隨滑桿改變 |
+| Item       | Swatch                                             | Label          | Description                        |
+| ---------- | -------------------------------------------------- | -------------- | ---------------------------------- |
+| you        | amber ring (`COLORS.highlight`)                  | 您             | 您本人                             |
+| partner    | pink ring (`COLORS.rolePartnerHighlight`)        | 搭檔           | 與您配對的參與者                   |
+| groups     | blue + green dots (`COLORS.kmt`, `COLORS.dpp`) | 國民黨／民進黨 | 頭像顏色代表所屬團體               |
+| give       | dark label on an arrow (`COLORS.coop`)           | 給予           | 箭頭起點的人把點數給了箭頭終點的人 |
+| notGive    | light label on an arrow (`COLORS.defect`)        | 不給予         | 箭頭起點的人把點數留給自己         |
+| unrevealed | gray dashed line + blue 「?」                      | ？             | 尚未查看的互動紀錄，點擊即可顯示   |
+| decision   | dashed line from 您 to 搭檔                        | 您的決定       | 您這一回合的決定，會隨滑桿改變     |
 
 Placement: intro 0 → you, partner, groups; intro 2 → you, partner, groups, give, notGive; intro 4 → unrevealed, give, notGive; intro 5 → you, partner, decision; every scenario page → all seven, `compact`, directly under the graph and above the reveal prompt (same position every round).
 
 #### Captions (圖說, `text-sm text-gray-600`, directly under each figure; PI to approve)
 
-| Step | Caption |
-|------|---------|
-| intro 0 | 圖中的四個頭像代表四位參與者，頭像顏色代表所屬團體（藍色為國民黨、綠色為民進黨）。橘色外框、標示「您」的是您本人；粉紅色外框、標示「搭檔」的是與您配對進行遊戲的參與者。 |
+| Step    | Caption                                                                                                                                                                                |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| intro 0 | 圖中的四個頭像代表四位參與者，頭像顏色代表所屬團體（藍色為國民黨、綠色為民進黨）。橘色外框、標示「您」的是您本人；粉紅色外框、標示「搭檔」的是與您配對進行遊戲的參與者。               |
 | intro 2 | 每一個箭頭代表一次過去的互動：箭頭從做決定的人指向接收的人。深色標籤「給予」表示這個人把點數給了對方；淺色標籤「不給予」表示這個人把點數留給自己。圖旁的清單以文字列出相同的互動紀錄。 |
-| intro 3 | 灰色虛線加上「?」代表一筆尚未查看的互動紀錄。點擊「?」後，虛線會變成實線，並顯示該次的決定（「給予」或「不給予」）。 |
-| intro 4 | 正式實驗的每一回合，您都需要先點開圖中所有的「?」，看完全部互動紀錄後，才能開始做決定。 |
-| intro 5 | 從「您」指向「搭檔」的動態虛線代表您這一回合的決定。滑桿數值代表您給予點數的機率；線上的標籤只顯示您目前的傾向（大於 50 顯示「給予」、小於 50 顯示「不給予」）。 |
+| intro 3 | 灰色虛線加上「?」代表一筆尚未查看的互動紀錄。點擊「?」後，虛線會變成實線，並顯示該次的決定（「給予」或「不給予」）。                                                                   |
+| intro 4 | 正式實驗的每一回合，您都需要先點開圖中所有的「?」，看完全部互動紀錄後，才能開始做決定。                                                                                                |
+| intro 5 | 從「您」指向「搭檔」的動態虛線代表您這一回合的決定。滑桿數值代表您給予點數的機率；線上的標籤只顯示您目前的傾向（大於 50 顯示「給予」、小於 50 顯示「不給予」）。                       |
 
 #### Size changes
 
-| Element | File | Before | After |
-|---------|------|--------|-------|
-| "?" marker circle / glow | `NetworkGraph.tsx` | r 9 / pulse 10–14 | r 13 / pulse 15–19 |
-| "?" glyph | `NetworkGraph.tsx` | class `text-[14px] md:text-[12px]` | `fontSize={18}` attribute |
-| "?" hit area | `NetworkGraph.tsx` | the 20px-wide edge path only | + transparent circle r 20 |
-| Graph max width | `NetworkGraph.tsx` | `lg:max-w-[440px]` | `lg:max-w-[520px]` |
-| Scenario grid | `SurveyView.tsx` | `xl:grid-cols-2` | `xl:grid-cols-[3fr_2fr]` |
-| Intro list text / avatars | `SurveyIntro.tsx` | `text-[10px]`–`text-xs` / 18px | `text-sm` (labels, names and 給予/不給予 badges) / 24px |
-| Intro list colors | `SurveyIntro.tsx` | invalid `bg-white-50`, `border-white-200`, `text-white-*` | `bg-white`, `border-gray-200`, `text-gray-*` |
-| Intro list avatar clip paths | `SurveyIntro.tsx` | `mini-avatar-<agent>` reused by every row (duplicate DOM ids) | unique per instance (`useId`) |
-| Tip-1 demo edge | `SurveyIntro.tsx` | `max-w-[240px]` | `max-w-[360px]` |
-| Intro graph containers | `SurveyIntro.tsx` | `h-[340px]`, `h-[350px] md:h-[400px]` | `h-[380px] md:h-[480px]` |
+| Element                      | File                 | Before                                                          | After                                                     |
+| ---------------------------- | -------------------- | --------------------------------------------------------------- | --------------------------------------------------------- |
+| "?" marker circle / glow     | `NetworkGraph.tsx` | r 9 / pulse 10–14                                              | r 13 / pulse 15–19                                       |
+| "?" glyph                    | `NetworkGraph.tsx` | class `text-[14px] md:text-[12px]`                            | `fontSize={18}` attribute                               |
+| "?" hit area                 | `NetworkGraph.tsx` | the 20px-wide edge path only                                    | + transparent circle r 20                                 |
+| Graph max width              | `NetworkGraph.tsx` | `lg:max-w-[440px]`                                            | `lg:max-w-[520px]`                                      |
+| Scenario grid                | `SurveyView.tsx`   | `xl:grid-cols-2`                                              | `xl:grid-cols-[3fr_2fr]`                                |
+| Intro list text / avatars    | `SurveyIntro.tsx`  | `text-[10px]`–`text-xs` / 18px                             | `text-sm` (labels, names and 給予/不給予 badges) / 24px |
+| Intro list colors            | `SurveyIntro.tsx`  | invalid `bg-white-50`, `border-white-200`, `text-white-*` | `bg-white`, `border-gray-200`, `text-gray-*`        |
+| Intro list avatar clip paths | `SurveyIntro.tsx`  | `mini-avatar-<agent>` reused by every row (duplicate DOM ids) | unique per instance (`useId`)                           |
+| Tip-1 demo edge              | `SurveyIntro.tsx`  | `max-w-[240px]`                                               | `max-w-[360px]`                                         |
+| Intro graph containers       | `SurveyIntro.tsx`  | `h-[340px]`, `h-[350px] md:h-[400px]`                       | `h-[380px] md:h-[480px]`                                |
 
 All values are tuned by eye at 1440×900 and 390×844 using the Phase 40 tooling.
 
@@ -3230,16 +3266,16 @@ All values are tuned by eye at 1440×900 and 390×844 using the Phase 40 tooling
 
 ### Harness
 
-| Concern | How |
-|---|---|
-| Database | `MongoMemoryServer.create()`; the script reads it back through the app's own models (`backend/models/*.js`) on a separate mongoose connection |
-| Server | `spawn(node server.js)` with `PORT=3200` (`E2E_PORT`), `MONGODB_URI`, `ADMIN_PASSWORD`, `JWT_SECRET`, `NODE_ENV=development`, `CLIENT_ORIGIN=BASE_URL`; stdout/stderr → `server.log`; ready when `/api/turnstile/status` answers |
-| Browser | `chromium.launch({ channel: 'chrome' })` (`playwright-core`); 1440×900, `zh-TW` |
-| Tailwind | `index.html` loads the Tailwind CDN runtime; served from the cache shared with the IRB capture (`docs/irb/screenshots/.cache/tailwindcss-cdn.js`) |
-| Turnstile | `https://challenges.cloudflare.com/turnstile/**` is routed to a stub whose `render()` immediately calls `callback('e2e-token')`. The participant clicks「進入測驗」, so the real `/api/turnstile/verify` runs; in development it accepts any token and sets the `turnstile_verified` cookie |
-| Two participants | Participant ID is a FingerprintJS hash, so the second browser context uses a different `timezoneId` and `locale` (both fingerprint inputs). The test asserts the two `participantId`s differ |
-| Slider | Native value setter + `input`/`change` events (same as capture), so React sees a real drag and `hasInteracted` becomes true |
-| Admin sliders | `rc-slider` handles (`[role=slider]`) are set with the keyboard (`Home`), giving maxK = 1, scenarios/participant = 5 (the UI minimum), target = 1 |
+| Concern          | How                                                                                                                                                                                                                                                                                                   |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Database         | `MongoMemoryServer.create()`; the script reads it back through the app's own models (`backend/models/*.js`) on a separate mongoose connection                                                                                                                                                     |
+| Server           | `spawn(node server.js)` with `PORT=3200` (`E2E_PORT`), `MONGODB_URI`, `ADMIN_PASSWORD`, `JWT_SECRET`, `NODE_ENV=development`, `CLIENT_ORIGIN=BASE_URL`; stdout/stderr → `server.log`; ready when `/api/turnstile/status` answers                                                 |
+| Browser          | `chromium.launch({ channel: 'chrome' })` (`playwright-core`); 1440×900, `zh-TW`                                                                                                                                                                                                                |
+| Tailwind         | `index.html` loads the Tailwind CDN runtime; served from the cache shared with the IRB capture (`docs/irb/screenshots/.cache/tailwindcss-cdn.js`)                                                                                                                                                 |
+| Turnstile        | `https://challenges.cloudflare.com/turnstile/**` is routed to a stub whose `render()` immediately calls `callback('e2e-token')`. The participant clicks「進入測驗」, so the real `/api/turnstile/verify` runs; in development it accepts any token and sets the `turnstile_verified` cookie |
+| Two participants | Participant ID is a FingerprintJS hash, so the second browser context uses a different `timezoneId` and `locale` (both fingerprint inputs). The test asserts the two `participantId`s differ                                                                                                    |
+| Slider           | Native value setter +`input`/`change` events (same as capture), so React sees a real drag and `hasInteracted` becomes true                                                                                                                                                                      |
+| Admin sliders    | `rc-slider` handles (`[role=slider]`) are set with the keyboard (`Home`), giving maxK = 1, scenarios/participant = 5 (the UI minimum), target = 1                                                                                                                                               |
 
 ### Study
 
@@ -3247,13 +3283,13 @@ Admin (UI): focal 國民黨 (`KMT1`), partner 民進黨 (`DPP4`), maxK 1, 5 scen
 
 ### Journey and checks
 
-| Step | Actions | Checks |
-|---|---|---|
-| 1 Admin launch | `/login` → password → `/admin/setup/mixed` → sliders, name → Launch Batch Sessions → Yes, Launch | lands on `/admin/view/batch/:groupId`; DB group `totalScenarios` 18; 18 scenarios with `responseCount` 0; Public URL = `${BASE_URL}/survey/welcome?groupId=<id>&mode=mixed` |
-| 2 Participant A | invite URL → 開始實驗 → intro 0–8 (step 3 click the demo edge, step 4 reveal every "?", step 6 answers 1/3/3/2 → 提交, step 7 payment page) → 開始實驗！ → 進入測驗 → 5 scenarios (reveal "?" → 開始決策 → slider → 確認並前往下一題 / 確認並送出) → code → debrief → reload → 繼續 → email → 送出 | payment page shows 新台幣 `MIN_TOTAL_NTD`/`MAX_TOTAL_NTD`; a session with 5 scenarios exists; debrief 合計 Z is unchanged after reload; email step repeats Z; done screen reached |
-| 3 Participant B | second context; intro → 2 of 5 scenarios → stops | its `participantId` ≠ A's; its submission is not completed |
-| 4 Database | — | A: `isCompleted`; 5 answers with the entered probabilities; code/email stored in `demographics.gender/education`; `realisedPoints` = `payoffPoints(...)` of the realised round; `payoutNtd` = `totalPayoutNtd(realisedPoints)` = Z; A's scenarios `responseCount` 1; session `submissionCount` 1 |
-| 5 Ledger | group page → Export Payments → download | filename `*_payments_YYYYMMDD_HHmmss.csv`; UTF-8 BOM; exactly 1 row; code, email, round (1-based), points, fee, total = Z |
+| Step            | Actions                                                                                                                                                                                                                                                                                                            | Checks                                                                                                                                                                                                                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 Admin launch  | `/login` → password → `/admin/setup/mixed` → sliders, name → Launch Batch Sessions → Yes, Launch                                                                                                                                                                                                          | lands on `/admin/view/batch/:groupId`; DB group `totalScenarios` 18; 18 scenarios with `responseCount` 0; Public URL = `${BASE_URL}/survey/welcome?groupId=<id>&mode=mixed`                                                                                                                             |
+| 2 Participant A | invite URL → 開始實驗 → intro 0–8 (step 3 click the demo edge, step 4 reveal every "?", step 6 answers 1/3/3/2 → 提交, step 7 payment page) → 開始實驗！ → 進入測驗 → 5 scenarios (reveal "?" → 開始決策 → slider → 確認並前往下一題 / 確認並送出) → code → debrief → reload → 繼續 → email → 送出 | payment page shows 新台幣 `MIN_TOTAL_NTD`/`MAX_TOTAL_NTD`; a session with 5 scenarios exists; debrief 合計 Z is unchanged after reload; email step repeats Z; done screen reached                                                                                                                           |
+| 3 Participant B | second context; intro → 2 of 5 scenarios → stops                                                                                                                                                                                                                                                                 | its `participantId` ≠ A's; its submission is not completed                                                                                                                                                                                                                                                   |
+| 4 Database      | —                                                                                                                                                                                                                                                                                                                 | A:`isCompleted`; 5 answers with the entered probabilities; code/email stored in `demographics.gender/education`; `realisedPoints` = `payoffPoints(...)` of the realised round; `payoutNtd` = `totalPayoutNtd(realisedPoints)` = Z; A's scenarios `responseCount` 1; session `submissionCount` 1 |
+| 5 Ledger        | group page → Export Payments → download                                                                                                                                                                                                                                                                          | filename `*_payments_YYYYMMDD_HHmmss.csv`; UTF-8 BOM; exactly 1 row; code, email, round (1-based), points, fee, total = Z                                                                                                                                                                                     |
 
 ### Recording and report
 
@@ -3275,12 +3311,12 @@ Real partner pairing (BUG-008); visual layout (NFR-7); phone viewport.
 
 **Change (`components/SurveyOutro.tsx` only).**
 
-| When | What |
-|---|---|
-| Code input changes (step 1) | `localStorage.setItem('survey_code_<entryId>', code)` (sanitised value) |
-| Mount / `entryId` becomes known | if state is empty, restore from `survey_code_<entryId>` |
-| Final submit (step 3), code empty | `onNavigateStep(1)`; no `completeSurvey` call |
-| `completeSurvey` succeeded | `localStorage.removeItem('survey_code_<entryId>')` |
+| When                              | What                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| Code input changes (step 1)       | `localStorage.setItem('survey_code_<entryId>', code)` (sanitised value) |
+| Mount /`entryId` becomes known  | if state is empty, restore from `survey_code_<entryId>`                 |
+| Final submit (step 3), code empty | `onNavigateStep(1)`; no `completeSurvey` call                         |
+| `completeSurvey` succeeded      | `localStorage.removeItem('survey_code_<entryId>')`                      |
 
 Keyed by the submission id (`entryId`) because that is what `SurveyOutro` receives and it is unique per participant and session. Storage access is wrapped in `try/catch`; without storage the behaviour is the old in-memory one, minus the `unknown` fallback. The payload shape (`demographics.gender` = code) is unchanged, so the ledger and research CSV need no change.
 
@@ -3300,19 +3336,19 @@ The edge cases (requirements.md NFR-8.1, EC-1…EC-13) are added to `scripts/e2e
 
 ### Steps
 
-| # | Step | Cases | How |
-|---|---|---|---|
-| 1 | Admin launch | EC-13 | as Phase 44, plus Export Payments disabled |
-| 2 | Participant A | EC-1, EC-2 | quiz 0/0/0/0 first → hint, 下一步 disabled → 重新作答 → 1/3/3/2; empty code, invalid email checked before the valid ones |
-| 3 | Participant B quits | — | as Phase 44 |
-| 4 | A's database record | — | as Phase 44 |
-| 5 | Participant C (device C) | EC-3…EC-6 | tab 1 leaves at intro 4 → session count unchanged; tab 2 restarts at welcome, answers 2, moves the slider on 3 and reloads → still scenario 3, 2 answers saved; tab 3 via the invite link → resumes at scenario 3, same ids; answers 3, Back, re-answers 3 → 3 answers, value updated, `responseCount` delta 0; finishes with code E2E003 |
-| 6 | C returns after completing | EC-7 | tab 4 via the invite link → expect 「無法參與實驗」. If the welcome page shows instead, it is recorded as a failure and the participant goes through the intro to 進入測驗 to show what happens; then no new session/submission, payout and code unchanged |
-| 7 | Same person, another device (API) | EC-8 | `startMixedSession` with participant ID `e2e-device-2` → answers → `drawRealisedRound` → `completeSurvey` with A's code |
-| 8 | Ledger | EC-8 | export → A, C, D (observation: A's code appears twice) → admin marks D invalid in the group page (Mark as invalid → Mark Invalid) → export again → A, C only; A's and C's totals equal their persisted payouts |
-| 9 | Full group | EC-9 | second group via GraphQL (max k 1, 18 scenarios/participant, target 1); an API participant answers all 18 and completes → every `responseCount` ≥ 1, group status `completed`; device E opens the invite → expect 「無法參與實驗」, otherwise continue to 進入測驗 and check that no session was created |
-| 10 | Other entry points | EC-10, EC-11 | Firefox user agent → 開始實驗 disabled + notice; `groupId=does-not-exist` → observation of what is shown on arrival and after the intro |
-| 11 | API guards | EC-12 | `saveSurveyAnswer` 1.5; `startMixedSession` without the cookie; `submissionsByGroup` without a token |
+| #  | Step                              | Cases        | How                                                                                                                                                                                                                                                                                                                                            |
+| -- | --------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1  | Admin launch                      | EC-13        | as Phase 44, plus Export Payments disabled                                                                                                                                                                                                                                                                                                     |
+| 2  | Participant A                     | EC-1, EC-2   | quiz 0/0/0/0 first → hint, 下一步 disabled → 重新作答 → 1/3/3/2; empty code, invalid email checked before the valid ones                                                                                                                                                                                                                    |
+| 3  | Participant B quits               | —           | as Phase 44                                                                                                                                                                                                                                                                                                                                    |
+| 4  | A's database record               | —           | as Phase 44                                                                                                                                                                                                                                                                                                                                    |
+| 5  | Participant C (device C)          | EC-3…EC-6   | tab 1 leaves at intro 4 → session count unchanged; tab 2 restarts at welcome, answers 2, moves the slider on 3 and reloads → still scenario 3, 2 answers saved; tab 3 via the invite link → resumes at scenario 3, same ids; answers 3, Back, re-answers 3 → 3 answers, value updated,`responseCount` delta 0; finishes with code E2E003 |
+| 6  | C returns after completing        | EC-7         | tab 4 via the invite link → expect 「無法參與實驗」. If the welcome page shows instead, it is recorded as a failure and the participant goes through the intro to 進入測驗 to show what happens; then no new session/submission, payout and code unchanged                                                                                    |
+| 7  | Same person, another device (API) | EC-8         | `startMixedSession` with participant ID `e2e-device-2` → answers → `drawRealisedRound` → `completeSurvey` with A's code                                                                                                                                                                                                             |
+| 8  | Ledger                            | EC-8         | export → A, C, D (observation: A's code appears twice) → admin marks D invalid in the group page (Mark as invalid → Mark Invalid) → export again → A, C only; A's and C's totals equal their persisted payouts                                                                                                                            |
+| 9  | Full group                        | EC-9         | second group via GraphQL (max k 1, 18 scenarios/participant, target 1); an API participant answers all 18 and completes → every `responseCount` ≥ 1, group status `completed`; device E opens the invite → expect 「無法參與實驗」, otherwise continue to 進入測驗 and check that no session was created                                |
+| 10 | Other entry points                | EC-10, EC-11 | Firefox user agent → 開始實驗 disabled + notice;`groupId=does-not-exist` → observation of what is shown on arrival and after the intro                                                                                                                                                                                                     |
+| 11 | API guards                        | EC-12        | `saveSurveyAnswer` 1.5; `startMixedSession` without the cookie; `submissionsByGroup` without a token                                                                                                                                                                                                                                     |
 
 ### Report
 
@@ -3322,22 +3358,24 @@ The edge cases (requirements.md NFR-8.1, EC-1…EC-13) are added to `scripts/e2e
 ## Phase 47 — Test-case roadmap in the e2e report (NFR-8.2)
 
 ### Data
+
 `ROADMAP` in `scripts/e2e/full-flow.mjs` lists the journey stages in order: `[stage, happyStepId | null, [EC ids]]`.
 
-| Stage | Happy path (step) | Edge cases |
-|---|---|---|
-| Admin sets up the study | `admin` | — |
-| Participant opens the invite link | `participantA` | EC-9, EC-10, EC-11 |
-| Intro, quiz, Turnstile | `participantA` | EC-1, EC-3 |
-| Scenarios | `participantA` | EC-4, EC-5, EC-6 |
-| Outro & debrief | `participantA` | EC-2 |
-| Coming back later | — | EC-7, EC-8 |
-| Payment ledger | `ledger` | EC-13 |
-| Behind the UI (direct API) | — | EC-12 |
+| Stage                             | Happy path (step) | Edge cases         |
+| --------------------------------- | ----------------- | ------------------ |
+| Admin sets up the study           | `admin`         | —                 |
+| Participant opens the invite link | `participantA`  | EC-9, EC-10, EC-11 |
+| Intro, quiz, Turnstile            | `participantA`  | EC-1, EC-3         |
+| Scenarios                         | `participantA`  | EC-4, EC-5, EC-6   |
+| Outro & debrief                   | `participantA`  | EC-2               |
+| Coming back later                 | —                | EC-7, EC-8         |
+| Payment ledger                    | `ledger`        | EC-13              |
+| Behind the UI (direct API)        | —                | EC-12              |
 
 A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed twice, so the catalogue and the roadmap cannot drift apart.
 
 ### Rendering
+
 - The `Roadmap` section sits directly under the PASS/FAIL banner, before Summary.
 - Vertical rail: numbered dot per stage joined by a line; the dot is green / red / grey from the happy-path step status (grey when there is none).
 - Per stage: the stage name, a happy-path badge, then one chip per edge case — `EC-n` + short title, coloured with the same pass / fail / observed / not-run palette as the tables. The chip's `title` is the expected behaviour; the chip links to `#step-<id>` of the first step that recorded it.
@@ -3347,9 +3385,11 @@ A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed
 ## Phase 48 — Full group closes, confirmed answers are final, unknown invite link (BUG-010, REQ-309, REQ-402.4, REQ-405.1, REQ-405.2)
 
 ### Data model
+
 - `SessionGroup.status: 'active' | 'completed'` (default `active`). Exposed on the GraphQL `SessionGroup` type as `status: String!` and fetched by `fetchSessionGroup`.
 
 ### Server (`backend/graphql/resolvers.js`)
+
 - `refreshGroupStatus(groupId)`: for a Mixed group, `status = completed` when `Scenario.countDocuments({ groupId, responseCount: { $lt: targetSizePerScenario } }) === 0`, else `active`; writes only when it changes. Called at the end of `completeSurvey` (replaces the count-and-log block) and of `invalidateSubmission` (invalidating can drop a scenario below target and re-open the group).
 - `startMixedSession`: after the existing-session lookup (resume stays allowed), a `completed` group throws `GROUP_FULL: …`.
 - `saveSurveyAnswer`:
@@ -3359,6 +3399,7 @@ A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed
   - otherwise append and `$inc responseCount` as before.
 
 ### Client
+
 - `App.tsx` gets `entryGate: 'full' | 'unknown' | null`, rendered in place of the survey routes:
   - `full` → the existing 「無法參與實驗」 card.
   - `unknown` → 「找不到此實驗」 + 「此邀請連結無效或實驗已結束，請向研究人員確認連結是否正確。」
@@ -3368,6 +3409,7 @@ A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed
 - Earlier-scenario URL (REQ-402.4), in the `sessionId` hydrate branch: when the current path is `/survey/scenarios/<i>` and the stored resume path is a later scenario or the outro, navigate (replace) to the stored path with the same toast, instead of the old "path mismatch → ignore stored session" fallback. The Mixed-URL resume branch shows the toast when it redirects from an earlier scenario.
 
 ### E2E (`scripts/e2e/full-flow.mjs`)
+
 - EC-6: Back → stays on scenario 4 (index 3), toast visible, answer + `responseCount` unchanged; API re-answer of that scenario with another value rejected, same value accepted.
 - EC-9: unchanged checks (they were the BUG-010 failures) plus `startMixedSession` via the API returns `GROUP_FULL`.
 - EC-11: on arrival 「找不到此實驗」 shown, 開始實驗 absent, no session for `does-not-exist`.
@@ -3376,11 +3418,13 @@ A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed
 ## Phase 49 — Mixed Mode Cost Estimate (REQ-314)
 
 ### Calculation (client only, no API change)
+
 - `estimatedParticipants = ceil(totalScenarios × targetSizePerScenario / scenariosPerSession)` (existing `calculateMixedStats` in `SetupPanel.tsx`).
 - `minCost = estimatedParticipants × MIN_TOTAL_NTD`, `maxCost = estimatedParticipants × MAX_TOTAL_NTD`, both imported from `utils/payment.js` (today 0 and 300: 0–3 points × NT$100 + fee 0).
 - Added to the `mixedStats` object, so it recomputes on every render like the other stats.
 
 ### UI (`components/SetupPanel.tsx`, Mixed Setting Preview)
+
 - New full-width「Est. Cost」card below the Total Scenarios / Est. Participants grid, same purple card style:
   - headline `≤ NT$ {maxCost}` (`toLocaleString()`)
   - KaTeX formula `= ~{participants} × NT$ {MAX_TOTAL_NTD}`
@@ -3388,10 +3432,10 @@ A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed
   - small note: estimate only; in-progress participants at closing and replacements for invalidated submissions add to it.
 - 「Confirm Batch Sessions」modal: extra `<li>` 「Estimated cost: NT$ {minCost} – {maxCost}」.
 
-
 ## Phase 50 — Actual Payout on the Group Page (REQ-408.9)
 
 ### Calculation (client only, no API change)
+
 - `GroupDetailView` already loads every submission of the group with `payoutNtd` (`submissionsByGroup`, REQ-408.7) and filters `payable = completed && !isInvalid` for the ledger. The card reuses that `payable` list:
   - `paid = payable.filter(s => s.payoutNtd != null)`
   - `actualPayout = Σ paid.payoutNtd`, `avg = actualPayout / paid.length`
@@ -3400,6 +3444,7 @@ A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed
 - `submissions` state is updated in place on invalidate/restore, so the card recomputes on the next render.
 
 ### UI (`components/GroupDetailView.tsx`, Statistics Cards grid)
+
 - Third card「Actual Payout」, shown for every mode, same purple card style:
   - headline `NT$ {actualPayout}` (`toLocaleString()`)
   - `{paid} participants · avg NT$ {avg}`
@@ -3409,17 +3454,20 @@ A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed
 ## Phase 51 — Batch Is the Only Launch Mode (REQ-207)
 
 ### Routing (`App.tsx`, `components/AdminView.tsx`)
+
 - `/` and `/admin/setup` → `Navigate` to `/admin/setup/mixed` (was `/admin/setup/manual`).
 - 「Setup」nav item → `/admin/setup/mixed`.
 - `/admin/setup/manual` route stays, because the history page opens a past session there with `state.readOnly = true`. `AdminView` redirects (replace) to `/admin/setup/mixed` when that path is opened without `readOnly`.
 - `AdminView` drops the `generatedUrl` / `isSaving` state that only the manual launch used.
 
 ### `components/SetupPanel.tsx`
+
 - `launchMode = readOnly ? 'manual' : 'mixed'` (was derived from the URL). The manual branches now render only the read-only history view.
 - Removed: Launch Mode toggle, `handleGenerateUrl` + `createManualSession` import, the「Confirm Setup」modal, the「Session is live」URL modal, the "select at least one edge" hint, and the `generatedUrl` / `isSaving` / `onSave` props.
 - The launch button is Batch-only: `Launch Batch Sessions`, disabled while `isMixedCreating`.
 
 ### Unchanged
+
 - Backend `createManualSession`, `utils/graphqlClient.createManualSession`, the `scripts/test-manual-mode-*.mjs` API scripts, `HistoryTable`, and the participant `?sessionId=` flow.
 
 ## Phase 52 — Remove Single-Session History; Rename「View Sessions」(REQ-207 amended, REQ-208)
@@ -3427,20 +3475,25 @@ A startup guard throws if an `EDGE_CASES` id is missing from `ROADMAP` or placed
 Nothing opens the manual layout once the history page is gone, so it is deleted rather than kept read-only.
 
 ### Routing (`App.tsx`)
+
 - `/admin/setup/manual` → `<Navigate to="/admin/setup/mixed" replace />`; `/admin/view/manual` → `<Navigate to="/admin/view/batch" replace />` (route-level, replaces the Phase 51 redirect inside `AdminView`).
 - `onSave` prop dropped from every `AdminView` route (it was never used).
 
 ### `components/AdminView.tsx`
+
 - Tabs: `setup` | `groups` only. Removed: history state/effects, `HistoryTable`, `handleLoadHistorySetup`, `handleBackFromReadOnly`, `handleNodeInteraction`, `toggleEdge`, read-only state.
 - Nav: 「Setup」,「View Sessions」(was「View Batch Sessions」), 「Clear Database」(dev), 「Logout」.
 
 ### `components/SetupPanel.tsx`
+
 - Props are `setup`, `setSetup` only. Removed: `LaunchMode`, the Target Size slider, `NetworkGraph`, the manual Setting Preview (`SummaryWidget`), Complexity Check, the read-only Back button, and unused batch state (`batchEdgeCount`, `isBatchCreating`).
 
 ### Deleted
+
 - `components/HistoryTable.tsx`; `fetchAllSessions` in `utils/graphqlClient.ts` (its only caller). The backend `allSessions` query is kept.
 
 ### Tests
+
 - `components/__tests__/AdminView.test.tsx` rewritten (the old one targeted a「History」tab that no longer existed and was failing 3/3): nav items, Batch-only setup, `/admin/setup/manual` redirect.
 
 ## Phase 49 — Phone run of the e2e test (NFR-8.3)
@@ -3467,28 +3520,34 @@ Nothing opens the manual layout once the history page is gone, so it is deleted 
 ## Phase 51 — Legend and captions open on tap (REQ-409.5); admin pages PC-only in the combined report (NFR-8.3)
 
 ### Survey (`components/SurveyShared.tsx`)
+
 - `GraphLegend` and `FigureCaption` each render a native `<details>` (closed) with a `<summary>` header: label (圖例 / 圖說, its own `<span>` so tests can find it), a hint 「點擊展開」 / 「收合」 switched with Tailwind `group-open:`, and a ▸ chevron that rotates when open. The default disclosure marker is hidden (`list-none`, `[&::-webkit-details-marker]:hidden`).
 - No React state: the browser keeps open/closed and handles keyboard and screen readers. Call sites in `SurveyIntro.tsx` / `SurveyView.tsx` are unchanged.
 
 ### E2E
+
 - Participant A, intro step 4: the legend and caption are closed; tapping the legend header opens it (screenshot), tapping again closes it.
 
 ### Combined report (`scripts/e2e/run-both.mjs`)
+
 - A phone-run screenshot taken at desktop width (the admin context) is dropped; a step whose shots have no phone counterpart shows the PC screenshot at full width with no Phone column.
 
 ## Phase 52 — Post-survey questionnaire Q1–Q8 (REQ-416)
 
 ### Shared definition — `utils/questionnaire.js`
+
 - `QUESTIONNAIRE = [{ id: 'Q1', text, options: ['同意', '不同意'] }, …]` (verbatim from REQ-416) — the only place the wording lives; imported by the outro page, the server and the CSV export (same pattern as `utils/payment.js`).
 - `questionnaireError(answers)` → `null` or a message: exactly one answer per question ID, each answer one of that question's options.
 
 ### Data
+
 - `Submission.questionnaire: [{ questionId: String, answer: String }]` (default `null`).
 - GraphQL: `type QuestionnaireAnswer { questionId: String! answer: String! }`, `input QuestionnaireAnswerInput`, `Submission.questionnaire: [QuestionnaireAnswer!]`, and `completeSurvey(submissionId, demographics, questionnaire: [QuestionnaireAnswerInput!])`.
 - `completeSurvey`: when `questionnaire` is given, validate with `questionnaireError` (throw `INVALID_QUESTIONNAIRE: …`) and save it with the demographics. Omitted = unchanged (API callers and tests keep working; the UI always sends it).
 - Field resolver `Submission.questionnaire`: returns the answers only when `context.isAdmin`, else `null`.
 
 ### Outro (`components/SurveyOutro.tsx`, `SurveyView.tsx`, `App.tsx`)
+
 - Steps: 1 code, 2 debrief, **3 questionnaire**, 4 email, 5 done. `SurveyView` accepts outro steps 1–5; debrief 繼續 → 3; questionnaire 下一步 → 4; `App.handleSurveyComplete` → 5. The debrief note says the payment goes to the email 「稍後填寫」.
 - Questionnaire page: title 「問卷」, one line 「請依照您的看法回答以下問題，答案沒有對錯。」, one card per question with its options as native radio inputs styled as two large tap targets; 「已回答 n / 8」; 下一步 disabled until complete.
 - Look: the same classes as the 理解測試 step in `SurveyIntro.tsx` — outer frame (`md:max-w-5xl md:rounded-[2rem] md:shadow-2xl md:p-12`), `text-3xl md:text-4xl font-black` title + `w-20 h-1.5 bg-indigo-500` bar, amber panel (`bg-amber-50 border-amber-200`, instruction `text-amber-800`) holding a white panel (`border-amber-100`); question rows `text-sm font-bold text-gray-800 leading-loose`, divided by `divide-amber-100`; options are compact chips in the quiz-input style (`border-gray-300 bg-gray-50 rounded`, amber when selected, `focus-within:ring-amber-500`); footer button = the intro's 下一步 (`rounded-2xl shadow-lg bg-indigo-600`, disabled `bg-gray-200`).
@@ -3497,9 +3556,11 @@ Nothing opens the manual layout once the history page is gone, so it is deleted 
 - 送出 on step 4: if the code is missing → step 1 (as before); if any answer is missing → step 3; otherwise `onComplete(entryId, results, demographics, questionnaire)` → `completeSurvey(…, questionnaire)`.
 
 ### Export (`GroupDetailView.tsx`)
+
 - `fetchSubmissionsByGroup` also selects `questionnaire { questionId answer }` (admin token). Export CSV adds columns Q1–Q8 after Education.
 
 ### Tests
+
 - Unit: `questionnaireError` cases; SurveyOutro questionnaire page (下一步 disabled until 8 answers, survives a remount, sent on submit).
 - Backend: `completeSurvey` saves valid answers, rejects invalid ones; `submission(id)` hides them without admin, shows them with admin.
 - E2E (PC + phone): `finishOutro` answers Q1–Q8 (participant A with a fixed pattern), screenshots step 3; DB check that A's `questionnaire` equals what was clicked.
@@ -3509,16 +3570,19 @@ Nothing opens the manual layout once the history page is gone, so it is deleted 
 Supersedes the Phase 52 points 「Omitted = unchanged」 and 「Answers live in … `localStorage`」.
 
 ### Server (`backend/graphql/resolvers.js`, `typeDefs.js`)
+
 - `completeSurvey(submissionId, demographics, questionnaire: [QuestionnaireAnswerInput!]!)` — the argument is required; `questionnaireError` always runs first (`INVALID_QUESTIONNAIRE: missing Q1, …`), before any write.
 - One atomic write: `findOneAndUpdate({ _id: submissionId, isCompleted: { $ne: true } }, { $set: … })`. No match → `findById`: exists → `ALREADY_COMPLETED: this submission is already completed`, else `Submission not found`. The `submissionCount` `$inc` and the group-status refresh only run after a successful match, so they happen once per submission.
 - Field resolver `Submission.demographics`: `context.isAdmin ? submission.demographics : null` (same pattern as `questionnaire`). Admin queries already send the JWT; `recentSubmissions` / `submissionsByGroup` stay admin-only.
 
 ### Client
+
 - `App.handleSurveyComplete`: `completeSurvey` → on success clear the session and navigate to step 5; on `ALREADY_COMPLETED` the same (an earlier 送出 was saved but its response was lost); any other error sets the notice and **rethrows**, without navigating.
 - `SurveyOutro.handleFinalSubmit` already keeps the stored code/answers and shows 「提交失敗，請稍後再試」 when `onComplete` throws — now reachable.
 - Answers: `sessionStorage[survey_questionnaire_<submissionId>]` instead of `localStorage` (per tab; survives a refresh; gone when the tab closes). The registration code stays in `localStorage` (REQ-403.1).
 
 ### Tests
+
 - Backend: questionnaire omitted → rejected and nothing saved; second `completeSurvey` → `ALREADY_COMPLETED`, answers/email/`submissionCount` unchanged; `Submission.demographics` null without admin. `group-closing.test.js` sends a questionnaire.
 - Unit: `onComplete` rejecting → stays on step 4, alert, stored code and answers kept; answers read from `sessionStorage`.
 - E2E: API participants send Q1–Q8; EC-12 adds 「completing a completed submission rejected」 and 「completing without the questionnaire rejected」, and 「email hidden from `submission(id)` without admin」.
@@ -3526,30 +3590,35 @@ Supersedes the Phase 52 points 「Omitted = unchanged」 and 「Answers live in 
 ## Phase 54 — Response time, safe answer saves, research CSV columns (REQ-402.5, REQ-402.6, BUG-013, REQ-362)
 
 ### Response time (REQ-402.5)
+
 - `SurveyView`: `shownAtRef = performance.now()` in the effect that resets each scenario (keyed on `scenarioIdx`, so a reload restarts it); `handleNext` sends `responseTime: Math.round(performance.now() - shownAtRef.current)` in the `SurveyResult`.
 - `App.handleSaveAnswer` → `saveSurveyAnswer(submissionId, scenarioId, cooperationProbability, responseTime)`.
 - GraphQL: `saveSurveyAnswer(submissionId, scenarioId, cooperationProbability: Float!, responseTime: Int!)`. Resolver rejects a negative value (`responseTime must be a non-negative integer`) before any write and pushes `{ scenarioId, cooperationProbability, responseTime, answeredAt }`. The schema field `results[].responseTime` already exists.
 
 ### Failed answer save (REQ-402.6, BUG-013)
+
 - `handleNext`: `if (!(await onSaveAnswer(entryId, answer))) { toast.error('儲存失敗，請再按一次。', { id: 'save-failed' }); return; }` before updating local results or navigating. A `saving` flag disables the confirm button while the request is in flight (no double submit).
 
 ### Session in the URL (BUG-014, REQ-404)
+
 - `SurveyView.navigateWithSession(path)` reads `new URLSearchParams(window.location.search)` when called: `?sessionId=` if present, else the intro's `?groupId=&mode=mixed`, else the bare path. `handleNext` builds the saved resume path from the same live `sessionId`. The render-time `groupId` / `mode` constants are removed.
 
 ### Research CSV (REQ-362, `GroupDetailView.handleExportCsv`)
+
 - Columns 16–18 (Age, Gender, Education) → one column 「Registration Code」 (`demographics.gender`). No email in this file; the payment ledger keeps Registration Code + Email per Submission ID.
 
 ### Tests
+
 - Backend: `saveSurveyAnswer` stores `responseTime`, rejects a negative one.
 - SurveyView has no unit harness (router, graph, session setup); its behaviour is covered by the e2e below.
 - E2E: A's stored `responseTime` is present and ≥ 0 for every answer; the CSV row has the code and no email; one blocked `saveSurveyAnswer` keeps the participant on the scenario and the retry saves it.
-
 
 ## Phase 55 — Simulated pilot data check (NFR-9)
 
 One script, `scripts/sim/simulate.mjs` (`npm run sim:data` = `vite build && node scripts/sim/simulate.mjs`). Boots the app like the e2e (`server.js` on `SIM_PORT`, default 3300, against `MongoMemoryServer`, `NODE_ENV=development`, admin password `sim-admin`).
 
 ### Flow
+
 1. `POST /api/admin/login` → admin JWT. `createMixedGroup` with `SIM_MAX_K` (2), `SIM_PER_SESSION` (10), `SIM_TARGET` (2), KMT1 vs DPP4.
 2. Recruitment loop: a pool of `SIM_CONCURRENCY` (8) workers; each worker takes the next participant `sim-0001…`, draws its persona from a seeded RNG (`SIM_SEED`, mulberry32) and runs it through the participant API with the REQ-100 cookie `turnstile_verified=true`. The loop stops when `startMixedSession` answers `GROUP_FULL` (or `SIM_MAX_PARTICIPANTS`, 2000, as a safety cap). A participant's ground truth — persona, sent `{ scenarioId, p, responseTime }`, code, email, Q1–Q8 — is recorded as it is sent.
 3. Persona answer model: `share = #edgeStates values 'give' / #edgeStates`. Probabilities rounded to 0.01 (the slider's step), clamped to [0, 1]; response time log-normal around the persona's median. Retrier sends every `saveSurveyAnswer` twice with the same value (the second is the REQ-402.4 no-op). Drop-out stops after `1 … n−1` answers and never calls `drawRealisedRound` / `completeSurvey`.
@@ -3557,6 +3626,7 @@ One script, `scripts/sim/simulate.mjs` (`npm run sim:data` = `vite build && node
 5. Checks read the DB (`submissions`, `sessions`, `scenarios`, `sessiongroups` collections via the same connection) and the two CSVs (`parseCsv` as in the e2e).
 
 ### Check details
+
 - D1–D5 compare DB documents with the ground truth; D5 recomputes `totalPayoutNtd(payoffPoints(myDecisions[r], opponentDecisions[r]))` from `utils/payment.js`.
 - D6 joins CSV rows to DB answers on (Submission ID, Scenario ID); compares probability, response time, registration code, Q1–Q8, completed flag; scans every cell for each sent email.
 - D7 compares the ledger's Submission IDs to the completed, valid submissions, and Σ `Total Payout (NTD)` to Σ `payoutNtd`.
@@ -3565,6 +3635,7 @@ One script, `scripts/sim/simulate.mjs` (`npm run sim:data` = `vite build && node
 - A2: per completed Submission ID in the CSV, flag `sd(p) = 0` (≥ 3 answers) and `median(RT) < 2000`; compare to the planted Straight-liner / Speeder sets.
 
 ### Output
+
 `test-results/sim/<timestamp>/report.md`, `research.csv`, `payments.csv`, `ground-truth.json`, `server.log`; one console line per check; `process.exitCode = 1` on any failed check.
 
 ## Phase 56 — Clear names for code and email, boolean answers, consent, device (BUG-015, REQ-403, REQ-416, REQ-417, REQ-418)
@@ -3572,47 +3643,54 @@ One script, `scripts/sim/simulate.mjs` (`npm run sim:data` = `vite build && node
 No data migration: the production database was emptied on 2026-11-17 and the fields below replace the old ones outright.
 
 ### Data — `Submission`
-| Field | Type | Set by | Replaces |
-|---|---|---|---|
-| `registrationCode` | String | `completeSurvey` | `demographics.gender` |
-| `email` | String | `completeSurvey` | `demographics.education` |
-| `questionnaire[].answer` | Boolean (true = first option) | `completeSurvey` | option text |
-| `consentedAt` | Date | `startSurvey` (create only) | — |
-| `consentVersion` | String | `startSurvey` (create only) | — |
-| `deviceType` | `'mobile' \| 'desktop'` | `startSurvey` (create only, from headers) | — |
-| `userAgent` | String | `startSurvey` (create only, from headers) | — |
-`demographics` (age / gender / education) is removed from the model, GraphQL (`Demographics`, `DemographicsInput`) and the client.
+
+| Field                                                                                                                                    | Type                          | Set by                                      | Replaces                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------- | -------------------------- |
+| `registrationCode`                                                                                                                     | String                        | `completeSurvey`                          | `demographics.gender`    |
+| `email`                                                                                                                                | String                        | `completeSurvey`                          | `demographics.education` |
+| `questionnaire[].answer`                                                                                                               | Boolean (true = first option) | `completeSurvey`                          | option text                |
+| `consentedAt`                                                                                                                          | Date                          | `startSurvey` (create only)               | —                         |
+| `consentVersion`                                                                                                                       | String                        | `startSurvey` (create only)               | —                         |
+| `deviceType`                                                                                                                           | `'mobile' \| 'desktop'`      | `startSurvey` (create only, from headers) | —                         |
+| `userAgent`                                                                                                                            | String                        | `startSurvey` (create only, from headers) | —                         |
+| `demographics` (age / gender / education) is removed from the model, GraphQL (`Demographics`, `DemographicsInput`) and the client. |                               |                                             |                            |
 
 ### GraphQL
+
 - `startSurvey(sessionId, participantId, consent: ConsentInput)` with `input ConsentInput { consentedAt: String!, version: String! }`. Creating a submission without a valid `consent` (parsable date, non-empty version) → `CONSENT_REQUIRED`; returning an existing submission ignores it.
 - `completeSurvey(submissionId, registrationCode: String!, email: String!, questionnaire: [QuestionnaireAnswerInput!]!)`; `registrationCode` trimmed non-empty and `email` matching `^[^\s@]+@[^\s@]+\.[^\s@]+$`, else `INVALID_CONTACT` before any write. `QuestionnaireAnswer(Input).answer: Boolean!`.
 - `Submission` fields `registrationCode`, `email`, `questionnaire`, `consentedAt`, `consentVersion`, `deviceType`, `userAgent` resolve to `null` without `context.isAdmin` (one field-resolver map).
 - Apollo context adds `userAgent` (`User-Agent` header) and `mobileHint` (`Sec-CH-UA-Mobile`); `deviceTypeOf(userAgent, mobileHint)` lives in `utils/device.js` (shared with tests).
 
 ### Questionnaire (`utils/questionnaire.js`)
+
 - `questionnaireError` accepts exactly one Boolean `answer` per question ID. `answerValue(question, optionText)` → `optionText === question.options[0]`; `answerLabel(question, bool)` → the option text (for display). The outro keeps option text in its state / sessionStorage (radio values) and converts with `answerValue` when sending.
 
 ### Consent (`utils/consent.ts`, `SurveyWelcome.tsx`)
+
 - `CONSENT_VERSION = 'welcome-2026-11-18'`, `saveConsent()` → `sessionStorage['survey_consent'] = { consentedAt: new Date().toISOString(), version }`, `readConsent()`.
 - Welcome page: checkbox (`id="consent"`, label 「我已閱讀並同意參與本研究」) above 開始實驗; button disabled unless Chrome and ticked; `handleStart` calls `saveConsent()` first.
 - `graphqlClient.startSurvey` sends `consent: readConsent()` — every caller in `App` is covered.
 
 ### Admin (`GroupDetailView.tsx`)
+
 - Research CSV: 「Registration Code」 from `registrationCode`; Q1–Q8 = `String(answer)` (`true` / `false`); new columns 「Consented At」, 「Consent Version」, 「Device Type」, 「User Agent」 after Q8. Ledger: 「Registration Code」 / 「Email」 from the new fields.
 - Progress stage `demographics` → `outro` (label 「Outro」): every scenario answered, not yet completed.
 
 ### Tests
+
 - Unit: `questionnaireError` with Booleans; `answerValue` / `answerLabel`; `deviceTypeOf`; SurveyOutro sends `{ registrationCode, email }` and Boolean answers.
 - Backend: `completeSurvey` stores the new fields, rejects bad contact data; `startSurvey` stores consent + device, rejects a new submission without consent, resumes without it.
 - E2E: tick the consent box (開始實驗 disabled before); DB has `registrationCode`, `email`, Boolean answers, `consentedAt`, `consentVersion`, `deviceType` (`desktop` on PC, `mobile` on the phone run), `userAgent`; CSV columns and values; privacy of the new fields.
 
-
 ## Phase 57 — Signed bot-check cookie (BUG-016, REQ-102.1, NFR-3)
 
 ### Problem
+
 `setTurnstileVerifiedCookie` wrote `turnstile_verified=true`; `isTurnstileVerifiedFromRequest` accepted any request carrying that string. All three consumers (`GET /api/turnstile/status`, the Apollo context's `isTurnstileVerified` → `startSurvey` / `startMixedSession` guards) route through that one function, so it is the single fix point.
 
 ### Server (`server.js`)
+
 - `TURNSTILE_SIGNING_SECRET = process.env.JWT_SECRET`; if `NODE_ENV === 'production'` and it is unset, throw at startup. Outside production, fall back to a dev-only constant (local runs and tests need no env).
 - **Issue** (`setTurnstileVerifiedCookie`, called only after a successful `/api/turnstile/verify`): value = `jwt.sign({ tv: 1 }, secret, { expiresIn: '2h' })`. Cookie options unchanged (`httpOnly`, `sameSite=lax`, `secure` in prod, `maxAge` 2 h, `path=/`).
 - **Check** (`isTurnstileVerifiedFromRequest`): `jwt.verify(cookie, secret)` (HS256 default, so `alg: none` is rejected) and `payload.tv === 1`; any throw (missing, malformed, bad signature, expired) → `false`.
@@ -3620,6 +3698,7 @@ No data migration: the production database was emptied on 2026-11-17 and the fie
 - Admin login's `'fallback_secret'` is replaced by the same secret constant, so production can no longer sign admin tokens with a public string.
 
 ### Interaction
+
 ```
 Browser ──token──▶ POST /api/turnstile/verify ──▶ Cloudflare siteverify (prod) / test secret (dev)
         ◀── Set-Cookie: turnstile_verified=<JWT, exp 2h>
@@ -3627,7 +3706,9 @@ Browser ──cookie──▶ /graphql startSurvey ──▶ jwt.verify ok? → 
 ```
 
 ### Test scripts
+
 Scripts that hard-coded `turnstile_verified=true` (`scripts/e2e/full-flow.mjs`, `scripts/sim/simulate.mjs`, `scripts/irb-shots/capture.mjs`, `scripts/test-new-api.mjs`, `scripts/test-manual-mode-e2e.mjs`, `scripts/test-manual-mode-no-turnstile.mjs`) instead call `POST /api/turnstile/verify` with any token against a local (test-secret) server and reuse the returned `Set-Cookie`. Browser contexts get it via `context.addCookies` with that value.
+
 - **Production e2e (`E2E_BASE_URL`)**: the dev test secret is not available, so a forged cookie no longer works. The run must pass the real Turnstile widget in Chrome (headed if headless is challenged). This exercises the real Cloudflare check for the first time.
 - *2026-11-19:* Cloudflare refuses Playwright-driven Chrome even after a human ticks the box (it spins / asks again), so the e2e cannot pass the real widget. With `E2E_TURNSTILE_SECRET` (= production `JWT_SECRET`, supplied by the operator from Heroku config) a remote run signs its own cookie (`jwt.sign({ tv: 1 }, secret, 2h)`), stubs the widget and answers `/api/turnstile/verify` in the test browsers: the server's signature check runs for real, the Cloudflare round-trip does not. The real Cloudflare check is verified by hand once per deploy — a person completes welcome → Turnstile → done in their own Chrome; the server log shows `POST /api/turnstile/verify` 200 and the submission is complete. Do the manual check **after** the e2e finishes (each device run empties the database).
 - **EC-12** adds: `Cookie: turnstile_verified=true` → `/api/turnstile/status` `verified: false` and `startSurvey` rejected.
@@ -3644,14 +3725,17 @@ Scripts that hard-coded `turnstile_verified=true` (`scripts/e2e/full-flow.mjs`, 
 Supersedes the Boolean answer of Phase 56. No data migration: the production database was emptied on 2026-11-19.
 
 ### Questionnaire (REQ-416)
+
 - `Submission.questionnaire[].answer: String` (the option text); GraphQL `QuestionnaireAnswer(Input).answer: String!`; `types.ts` `answer: string`.
 - `questionnaireError`: one answer per question ID, each one of that question's `options` (as before Phase 56). `answerValue` / `answerLabel` are removed.
 - The outro sends `answers[q.id]` (the radio value = option text) unchanged. Research CSV Q1–Q8 = the stored text.
 
 ### Time columns (BUG-017)
+
 - `resolvers.SurveyResult.answeredAt = (r) => iso(r.answeredAt)` — the per-answer Date becomes ISO 8601 for every query (participant and admin), like `createdAt` / `completedAt` / `consentedAt` in `toSubmissionGraph`. The research CSV's time columns are then all ISO: Answered At, Consented At, Submission Created At, Submission Completed At; the ledger's Completed At already was.
 
 ### Tests
+
 - Unit: `questionnaireError` accepts the options, rejects off-list text and Booleans; SurveyOutro sends the option text.
 - Backend: stored answers are the text; off-list rejected; `SurveyResult.answeredAt` is ISO.
 - E2E: DB and CSV Q1–Q8 equal the clicked option text; every 「Answered At」 cell of A parses as ISO 8601 and equals the DB value. `sim` D2 / D6 compare the same.
@@ -3661,18 +3745,15 @@ Supersedes the Boolean answer of Phase 56. No data migration: the production dat
 All changes are in `components/SurveyIntro.tsx`.
 
 - `networkDemoSetup.activeEdgeIds` (order fixes the demo decision: even index = 不給予, odd = 給予):
-
-  | Index | Edge | Decision |
-  |---|---|---|
-  | 0 | partner → others[0] (replaces focal → partner) | 不給予 |
-  | 1 | partner → focal | 給予 |
-  | 2 | others[0] → others[1] | 不給予 |
-  | 3 | others[1] → others[0] | 給予 |
-
+  | Index | Edge                                             | Decision |
+  | ----- | ------------------------------------------------ | -------- |
+  | 0     | partner → others[0] (replaces focal → partner) | 不給予   |
+  | 1     | partner → focal                                 | 給予     |
+  | 2     | others[0] → others[1]                           | 不給予   |
+  | 3     | others[1] → others[0]                           | 給予     |
 - No edge starts at the focal node, matching `createMixedGroup`, which drops those edges from the scenario pool. The edge count stays 4, so the 提示2 「reveal all」 gate is unchanged.
 - Text list on 互動紀錄: one row renderer and one name function (您 / 搭檔 / 參與者 n) for two groups — 「與您或搭檔相關的互動」 (an end is 您 or 搭檔) and 「另一對參與者的互動」 (the rest). The old first group could not show an edge leaving the pair.
 - This replaces the list design in 「Survey Introduction - Relationship Structure Display (REQ-405.1)」 above.
-
 
 ## Phase 61 — One device across all invite links (REQ-313.1, BUG-019)
 
@@ -3680,13 +3761,13 @@ All changes are in `components/SurveyIntro.tsx`.
 
 `generateFingerprint()` returns `{ hash, unique }`, or `null` for Do Not Track / library failure. `hash` is `fp-<visitorId>` with nothing random in it; `unique` is confidence ≥ 0.5.
 
-| Stored ID | Fingerprint | Result |
-|---|---|---|
-| yes | `null` | stored ID |
-| yes | `hash` = stored `pd_fingerprint_v1` | stored ID |
-| no, or `hash` differs | unique | `hash` |
-| no, or `hash` differs | not unique | `fp-<8 chars of visitorId>-<8 random>` |
-| no | `null` | `dnt-…` / `fallback-…` |
+| Stored ID               | Fingerprint                             | Result                                   |
+| ----------------------- | --------------------------------------- | ---------------------------------------- |
+| yes                     | `null`                                | stored ID                                |
+| yes                     | `hash` = stored `pd_fingerprint_v1` | stored ID                                |
+| no, or `hash` differs | unique                                  | `hash`                                 |
+| no, or `hash` differs | not unique                              | `fp-<8 chars of visitorId>-<8 random>` |
+| no                      | `null`                                | `dnt-…` / `fallback-…`             |
 
 The ID is in `pd_participant_id`, the bare `hash` in `pd_fingerprint_v1`. `localStorage` is per origin, so every invite link reads the same values. A phone ID created before this change is replaced once.
 
@@ -3696,11 +3777,11 @@ One helper, used by all three entry points:
 
 `tookPartElsewhere(participantId, sessionId = null)` = a `Submission` has this `participantId`, or a `Session` other than `sessionId` has it in `metadata.participantId`. False for an empty `participantId`.
 
-| Entry point | Order | On true |
-|---|---|---|
-| `startMixedSession` | resume in this group → **check** → `GROUP_FULL` → create | `ALREADY_PARTICIPATED` |
-| `startSurvey` | full check → resume `(sessionId, participantId)` → **check** → consent → create | `ALREADY_PARTICIPATED` |
-| query `participatedElsewhere(groupId, participantId): Boolean!` | false if the device has a session in `groupId`, else the helper | returns `true` |
+| Entry point                                                       | Order                                                                                       | On true                  |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------ |
+| `startMixedSession`                                             | resume in this group →**check** → `GROUP_FULL` → create                          | `ALREADY_PARTICIPATED` |
+| `startSurvey`                                                   | full check → resume `(sessionId, participantId)` → **check** → consent → create | `ALREADY_PARTICIPATED` |
+| query `participatedElsewhere(groupId, participantId): Boolean!` | false if the device has a session in `groupId`, else the helper                           | returns `true`         |
 
 The query returns only a Boolean. Two links started at the same instant can both pass (no unique index; the same-group check has the same window).
 
@@ -3731,19 +3812,19 @@ Text and markup only; no state, data or API change.
 
 `NetworkGraph.tsx`, decision-edge bubble label (used by 提示3 and the scenario pages):
 
-| State | Text fill |
-|---|---|
+| State                                     | Text fill                               |
+| ----------------------------------------- | --------------------------------------- |
 | `hasInteracted` and value < 50 (不給予) | `#374151`, same as the history labels |
-| 給予, 中立, 未決策 | white |
+| 給予, 中立, 未決策                        | white                                   |
 
 The bubble fill, opacity and arrows are unchanged.
 
 ## Phase 64 — Delete-session buttons (REQ-304.1, BUG-006)
 
-| Place | Control | After success |
-|---|---|---|
-| `GroupsTable.tsx`, Actions column |「Delete」next to「View」, red text, disabled while deleting | row removed |
-| `GroupDetailView.tsx`, right of「Back」|「Delete Session」, red outline, disabled while deleting | navigate to `/admin/view/batch` |
+| Place                                     | Control                                                      | After success                     |
+| ----------------------------------------- | ------------------------------------------------------------ | --------------------------------- |
+| `GroupsTable.tsx`, Actions column       | 「Delete」next to「View」, red text, disabled while deleting | row removed                       |
+| `GroupDetailView.tsx`, right of「Back」 | 「Delete Session」, red outline, disabled while deleting     | navigate to `/admin/view/batch` |
 
 Both call `confirmDeleteGroup(groupId, name)` (exported by `GroupsTable.tsx`): `window.confirm` → `deleteSessionGroup` → toast; returns `true` only when the group was removed.
 
@@ -3755,14 +3836,14 @@ API: `deleteSessionGroup(groupId: ID!): Boolean!` is unchanged except that the r
 
 Setup through the API: two throwaway groups to delete (`E2E delete from list`, `E2E delete from page`), each filled by one `apiParticipant`, and one `E2E delete survivor` that stays.
 
-| # | Action | Checks |
-|---|---|---|
-| 1 | `deleteSessionGroup` with no login, the participant cookie only, and a token signed with another secret | each `Unauthorized`; data intact |
-| 2 | The filled device starts in the survivor group | `ALREADY_PARTICIPATED` |
-| 3 | For each button: set `localStorage.token` to an invalid value, click, accept | URL `/login`, stored token removed (REQ-101.1); data intact; restore the token |
-| 4 | Click, dismiss the `window.confirm` | message names the group and says it cannot be undone; data intact; page unchanged |
-| 5 | Click, accept | 「Group deleted」; list: row gone / page: URL `/admin/view/batch`; group, sessions, submissions, scenarios count 0; survivor group and its scenarios intact |
-| 6 | The same device starts in the survivor group | accepted |
+| # | Action                                                                                                    | Checks                                                                                                                                                        |
+| - | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | `deleteSessionGroup` with no login, the participant cookie only, and a token signed with another secret | each `Unauthorized`; data intact                                                                                                                            |
+| 2 | The filled device starts in the survivor group                                                            | `ALREADY_PARTICIPATED`                                                                                                                                      |
+| 3 | For each button: set `localStorage.token` to an invalid value, click, accept                            | URL `/login`, stored token removed (REQ-101.1); data intact; restore the token                                                                              |
+| 4 | Click, dismiss the `window.confirm`                                                                     | message names the group and says it cannot be undone; data intact; page unchanged                                                                             |
+| 5 | Click, accept                                                                                             | 「Group deleted」; list: row gone / page: URL `/admin/view/batch`; group, sessions, submissions, scenarios count 0; survivor group and its scenarios intact |
+| 6 | The same device starts in the survivor group                                                              | accepted                                                                                                                                                      |
 
 The groups are created and deleted by the step itself, so remote runs lose no other data.
 
@@ -3770,10 +3851,10 @@ The groups are created and deleted by the step itself, so remote runs lose no ot
 
 `resolvers.SessionGroup.completionPercentage(group)` — a GraphQL field resolver, so the count runs only when the field is asked for:
 
-| Group | Value |
-|---|---|
-| no `config.targetSizePerScenario`, or `totalScenarios` = 0 | 0 |
-| otherwise | `countDocuments(Scenario: groupId, responseCount ≥ target) × 100 / totalScenarios` |
+| Group                                                          | Value                                                                                  |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| no `config.targetSizePerScenario`, or `totalScenarios` = 0 | 0                                                                                      |
+| otherwise                                                      | `countDocuments(Scenario: groupId, responseCount ≥ target) × 100 / totalScenarios` |
 
 The placeholder virtual in `SessionGroup.js` and the value copied in `toGroupGraph` are removed. `GroupsTable.tsx` rounds down.
 
@@ -3785,10 +3866,10 @@ ponytail: one count query per listed group; one aggregation over all groups if t
 
 `runGraphQL` (`utils/graphqlClient.ts`), the one path of every admin request:
 
-| Request | First GraphQL error | Action |
-|---|---|---|
-| sent with `Authorization` | `Unauthorized` | `localStorage.removeItem('token')`, `window.location.assign('/login')`; the error is still thrown |
-| anything else | any | unchanged (error thrown) |
+| Request                     | First GraphQL error | Action                                                                                                |
+| --------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------- |
+| sent with `Authorization` | `Unauthorized`    | `localStorage.removeItem('token')`, `window.location.assign('/login')`; the error is still thrown |
+| anything else               | any                 | unchanged (error thrown)                                                                              |
 
 The full page load stops the 5-second submission polling. After login the admin lands on `/admin/setup`.
 
@@ -3800,16 +3881,16 @@ Source: `docs/prd-paired-sessions.md` (P-*n* = REQ-420.*n*). Every new rule is b
 
 ### Data model
 
-| Item | Content |
-|---|---|
-| `Pair` (new, `backend/models/Pair.js`) | `_id` uuid, `name`, `party` `'KMT'`/`'DPP'`, `groupIds` [same-party session, cross-party session], `returnWindowDays` (default 14) |
-| `Code` (new, same file) | `_id` = the normalized code, `pairId`, `createdAt`. No status: status is always derived from sessions and submissions |
-| `CodeAttempt` (new, same file) | `at` (TTL index, 90 days — REQ-420.21), `codeEntered`, `participantId`, `groupId`, `reason`. No IP (REQ-420.20) |
-| `SessionGroup.pairId` | `null` for every non-paired group |
-| `Scenario.poolIndex` | `blockStart + scenario.id`: the scenario's place in the design (its k-block's start + its id within the block). Equal `poolIndex` = same edges and states in both sessions of a pair (REQ-420.23, .36). Not the insertion position: `generateDesignMatrix` shuffles each block's rows, so the PRD's "same loop, same order" did not hold — found by the unit test, fixed 2026-12-06. Also set on new non-paired groups (unused there) |
-| `Session.metadata.code` / `.visit` / `.deviceIds` | normalized code, 1 or 2, every device that created or resumed this session (binding, REQ-420.16). `metadata.participantId` = the first device, so the existing same-device lookup keeps working |
-| Index on `Session` | unique `{ groupId, 'metadata.code' }` with `partialFilterExpression: { 'metadata.code': { $type: 'string' } }`: a double click cannot create two sessions for one code; sessions without a code are outside the index (a plain or sparse compound index would treat them as `null` and collide — the same trap as the known `new-data-model.test.js` failure) |
-| `Submission` | no new field. `registrationCode` is written as `XXXX-XXXX` when a paired submission is created |
+| Item                                                    | Content                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Pair` (new, `backend/models/Pair.js`)              | `_id` uuid, `name`, `party` `'KMT'`/`'DPP'`, `groupIds` [same-party session, cross-party session], `returnWindowDays` (default 14)                                                                                                                                                                                                                                                                                             |
+| `Code` (new, same file)                               | `_id` = the normalized code, `pairId`, `createdAt`. No status: status is always derived from sessions and submissions                                                                                                                                                                                                                                                                                                                  |
+| `CodeAttempt` (new, same file)                        | `at` (TTL index, 90 days — REQ-420.21), `codeEntered`, `participantId`, `groupId`, `reason`. No IP (REQ-420.20)                                                                                                                                                                                                                                                                                                                   |
+| `SessionGroup.pairId`                                 | `null` for every non-paired group                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `Scenario.poolIndex`                                  | `blockStart + scenario.id`: the scenario's place in the design (its k-block's start + its id within the block). Equal `poolIndex` = same edges and states in both sessions of a pair (REQ-420.23, .36). Not the insertion position: `generateDesignMatrix` shuffles each block's rows, so the PRD's "same loop, same order" did not hold — found by the unit test, fixed 2026-12-06. Also set on new non-paired groups (unused there) |
+| `Session.metadata.code` / `.visit` / `.deviceIds` | normalized code, 1 or 2, every device that created or resumed this session (binding, REQ-420.16).`metadata.participantId` = the first device, so the existing same-device lookup keeps working                                                                                                                                                                                                                                             |
+| Index on `Session`                                    | unique `{ groupId, 'metadata.code' }` with `partialFilterExpression: { 'metadata.code': { $type: 'string' } }`: a double click cannot create two sessions for one code; sessions without a code are outside the index (a plain or sparse compound index would treat them as `null` and collide — the same trap as the known `new-data-model.test.js` failure)                                                                       |
+| `Submission`                                          | no new field.`registrationCode` is written as `XXXX-XXXX` when a paired submission is created                                                                                                                                                                                                                                                                                                                                            |
 
 ### Shared helpers (`utils/pairCodes.js`, used by backend and client)
 
@@ -3822,17 +3903,17 @@ Source: `docs/prd-paired-sessions.md` (P-*n* = REQ-420.*n*). Every new rule is b
 
 Checked in this order; the first match wins:
 
-| # | Condition | Status | Continue |
-|---|---|---|---|
-| 0 | no valid Turnstile cookie | error `Turnstile verification required…` (not logged: logging unverified requests would let a bot fill the log) | — |
-| 1 | code unknown, or its `pairId` ≠ this group's pair | `INVALID` (REQ-420.12: one status for both) | no |
-| 2 | a session of this group lists this device in `deviceIds` with another code | `DEVICE_USED` | no |
-| 3 | a submission of this code (either session) is invalid | `VOIDED` | no |
-| 4 | this session's submission is completed | `DONE` | no |
-| 5 | this session exists | `RESUME` | yes |
-| 6 | the other session exists, not completed | `OTHER_IN_PROGRESS` | no |
-| 7 | the other session is completed | `SECOND` | yes |
-| 8 | otherwise | `FIRST` | yes |
+| # | Condition                                                                    | Status                                                                                                             | Continue |
+| - | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- |
+| 0 | no valid Turnstile cookie                                                    | error `Turnstile verification required…` (not logged: logging unverified requests would let a bot fill the log) | —       |
+| 1 | code unknown, or its `pairId` ≠ this group's pair                         | `INVALID` (REQ-420.12: one status for both)                                                                      | no       |
+| 2 | a session of this group lists this device in `deviceIds` with another code | `DEVICE_USED`                                                                                                    | no       |
+| 3 | a submission of this code (either session) is invalid                        | `VOIDED`                                                                                                         | no       |
+| 4 | this session's submission is completed                                       | `DONE`                                                                                                           | no       |
+| 5 | this session exists                                                          | `RESUME`                                                                                                         | yes      |
+| 6 | the other session exists, not completed                                      | `OTHER_IN_PROGRESS`                                                                                              | no       |
+| 7 | the other session is completed                                               | `SECOND`                                                                                                         | yes      |
+| 8 | otherwise                                                                    | `FIRST`                                                                                                          | yes      |
 
 "Exists" = a `Session` with `{ groupId, metadata.code }`; "completed" = its submission has `isCompleted`. Every refused status is written to `CodeAttempt` with `reason` = status (REQ-420.19).
 
@@ -3851,23 +3932,23 @@ ponytail: recomputed from all of the pair's sessions on each start and each admi
 
 ### API (`typeDefs.js`, `resolvers.js`)
 
-| Operation | Guard | Behaviour |
-|---|---|---|
-| `createPair(input: PairInput!): PairResult!` | admin | Validates like `createMixedGroup`; creates the `Pair`, two groups (`<name>・國國` / `<name>・國民`, focal KMT1 or DPP3, partner KMT2 / DPP4 or DPP4 / KMT2), each pool via the shared `createGroupWithPool` (also used by `createMixedGroup`), then `codeCount` codes. Returns `{ pairId, groupIds }` |
-| `addCodes(pairId, count)` | admin | 1–5000 new codes; generator `crypto.randomInt` over the alphabet, existing `_id`s skipped and re-drawn |
-| `setReturnWindow(pairId, days)` | admin | 1–365 |
-| `checkCode(groupId, code, participantId): String!` | Turnstile | the status; a mutation because refusals are logged |
-| `startMixedSession(groupId, participantId, code)` | Turnstile | Non-paired group: unchanged. Paired: runs `codeStatus` again (REQ-420.14); refused → log + `CODE_REJECTED:<status>`. `RESUME` → `$addToSet deviceIds`. `FIRST` → `pickLeastExpected` (sort by `expected[poolIndex]`, random tie-break, take `scenariosPerSession`, shuffle). `SECOND` → this group's scenarios with the other visit's `poolIndex`es, shuffled. Creates the session with `metadata { participantId, code, visit, deviceIds: [participantId] }`; a duplicate-key error (double click) resumes the winner. No `tookPartElsewhere`, no `GROUP_FULL` (REQ-420.18) |
-| `startSurvey` | Turnstile | Paired session: resume = the session's submission whatever the device; no `tookPartElsewhere`; new submission gets `registrationCode = formatCode(code)` |
-| `completeSurvey(…, registrationCode: String, …)` | — | `registrationCode` becomes optional. Paired session: not required, never overwritten; email and questionnaire checked as before. Non-paired: still required |
-| `findUserSession` | — | Matches `metadata.participantId` or `metadata.deviceIds`. A paired session whose submission is completed or invalid is not returned, so that device goes to the welcome page and gets 「您已完成這個部分」 / 「此裝置已使用其他代碼參與」 from the code check |
-| `deleteSessionGroup` | admin | Group with `pairId`: both groups, their sessions, submissions and scenarios, the codes, the attempts, the pair (REQ-420.4) |
-| `clearDatabase` | dev only | also empties the three new collections |
-| `pairCodes(pairId): PairCodes!` | admin | `{ pair, groups[{_id,name}], codes[{ code, visits[{groupId,status,completedAt}], lapsed }], stats, attempts[] }` (attempts newest first, at most 500) |
-| `SessionGroup.pairId`, `SessionGroup.completionPercentage` | — | paired group: `stats.progress` |
-| `refreshGroupStatus` | — | paired group: both groups `completed` while `progress ≥ 100` (REQ-420.37) |
-| `toSessionGraph` | — | a paired session lists its scenarios in `scenarioIds` order (the shuffled order); others keep the current order |
-| `Scenario.poolIndex`, `SessionMetadata.visit` | — | exposed; the code itself is not exposed on `Session` (admins read it from `registrationCode` and `pairCodes`) |
+| Operation                                                      | Guard     | Behaviour                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createPair(input: PairInput!): PairResult!`                 | admin     | Validates like `createMixedGroup`; creates the `Pair`, two groups (`<name>・國國` / `<name>・國民`, focal KMT1 or DPP3, partner KMT2 / DPP4 or DPP4 / KMT2), each pool via the shared `createGroupWithPool` (also used by `createMixedGroup`), then `codeCount` codes. Returns `{ pairId, groupIds }`                                                                                                                                                                                                                                                                                      |
+| `addCodes(pairId, count)`                                    | admin     | 1–5000 new codes; generator `crypto.randomInt` over the alphabet, existing `_id`s skipped and re-drawn                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `setReturnWindow(pairId, days)`                              | admin     | 1–365                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `checkCode(groupId, code, participantId): String!`           | Turnstile | the status; a mutation because refusals are logged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `startMixedSession(groupId, participantId, code)`            | Turnstile | Non-paired group: unchanged. Paired: runs `codeStatus` again (REQ-420.14); refused → log + `CODE_REJECTED:<status>`. `RESUME` → `$addToSet deviceIds`. `FIRST` → `pickLeastExpected` (sort by `expected[poolIndex]`, random tie-break, take `scenariosPerSession`, shuffle). `SECOND` → this group's scenarios with the other visit's `poolIndex`es, shuffled. Creates the session with `metadata { participantId, code, visit, deviceIds: [participantId] }`; a duplicate-key error (double click) resumes the winner. No `tookPartElsewhere`, no `GROUP_FULL` (REQ-420.18) |
+| `startSurvey`                                                | Turnstile | Paired session: resume = the session's submission whatever the device; no `tookPartElsewhere`; new submission gets `registrationCode = formatCode(code)`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `completeSurvey(…, registrationCode: String, …)`           | —        | `registrationCode` becomes optional. Paired session: not required, never overwritten; email and questionnaire checked as before. Non-paired: still required                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `findUserSession`                                            | —        | Matches `metadata.participantId` or `metadata.deviceIds`. A paired session whose submission is completed or invalid is not returned, so that device goes to the welcome page and gets 「您已完成這個部分」 / 「此裝置已使用其他代碼參與」 from the code check                                                                                                                                                                                                                                                                                                                                          |
+| `deleteSessionGroup`                                         | admin     | Group with `pairId`: both groups, their sessions, submissions and scenarios, the codes, the attempts, the pair (REQ-420.4)                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `clearDatabase`                                              | dev only  | also empties the three new collections                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pairCodes(pairId): PairCodes!`                              | admin     | `{ pair, groups[{_id,name}], codes[{ code, visits[{groupId,status,completedAt}], lapsed }], stats, attempts[] }` (attempts newest first, at most 500)                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `SessionGroup.pairId`, `SessionGroup.completionPercentage` | —        | paired group:`stats.progress`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `refreshGroupStatus`                                         | —        | paired group: both groups `completed` while `progress ≥ 100` (REQ-420.37)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `toSessionGraph`                                             | —        | a paired session lists its scenarios in `scenarioIds` order (the shuffled order); others keep the current order                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `Scenario.poolIndex`, `SessionMetadata.visit`              | —        | exposed; the code itself is not exposed on `Session` (admins read it from `registrationCode` and `pairCodes`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ### Participant flow
 
@@ -3904,6 +3985,196 @@ open link (?groupId&mode=mixed)
 ### Tests
 
 - Unit, `backend/__tests__/paired-sessions.test.js` (in-memory MongoDB): every status of the table above; binding per session × device; same device takes the second session; second visit = same `poolIndex`es; least-expected assignment; lapsed and voided scenarios reassigned first; resume on another device reuses the submission; `completeSurvey` without a code; non-coded sessions do not collide on the partial index; code format and uniqueness; attempts logged and TTL index; pair deletion; stats and suggestion.
-- E2E, `scripts/e2e/full-flow.mjs` step 13 `paired` (edge cases EC-16…EC-19, roadmap stage「Paired sessions」): create a pair in the UI, download codes; wrong code (EC-16); first visit (no outro code step); second visit on another device, leave halfway, resume on a third device by code with no intro (EC-17); same device: same code → DONE, other code → DEVICE_USED (EC-18); admin panel, code column, both CSVs; delete one session from the list → the whole pair is gone (EC-19). Three new device profiles P1–P3 (own timezones, so their fingerprints differ).
+- E2E, `scripts/e2e/full-flow.mjs` step 13 `paired` (edge cases EC-16…EC-21, roadmap stage「Paired sessions」): create a 國民黨 pair in the UI, download codes; wrong code (EC-16); first visit (no outro code step); second visit on another device, leave halfway, resume on a third device by code with no intro (EC-17); same device: same code → DONE, other code → DEVICE_USED (EC-18); a code still in progress on 國國 entered on the 國民 link → OTHER_IN_PROGRESS (EC-20); admin panel, code column, «Add Codes» and the return-window «Save», both CSVs; a 民進黨 pair (民民 + 民國) created in the UI, a 國民黨 code on its link → INVALID (EC-21), its cross-party session started first with a 民進黨 participant against a 國民黨 partner, then deleted from its session page; the 國民黨 pair deleted from the list (EC-19). Four new device profiles P1–P4 (own timezones, so their fingerprints differ).
 - Simulation, `npm run sim:data` checks P1–P6: a paired study whose code holders take both sessions in either order on two devices; 20% come once. "Time passes" by moving their completion 15 days back in the DB (the window's minimum is 1 day, too long to wait), so they lapse; codes are added as suggested until the suggestion is 0. Checks: same pool positions in both visits, every scenario ≥ target paired people, panel figures, progress ≥ 100% and both sessions completed, every visit carries its code without sending one, the 國國 session's CSV and ledger columns against the DB.
 - Welcome page:「驗證代碼」stays disabled until the Turnstile widget has a token (instead of an error after the click); the e2e waits on that.
+
+## Phase 69 — Paired sessions only (REQ-420.38, NFR-8, NFR-9)
+
+Decided 2026-12-06: hide single sessions in the admin UI only; rebuild the e2e journey on a paired study; the simulation runs a paired study only and keeps its data and analysis checks.
+
+### Setup page (`SetupPanel.tsx`)
+
+- No Single/Paired switch: the page is the paired setup. The participant-party buttons (國民黨 / 民進黨) replace Focal / Partner; the partner node is fixed by the pair (`PAIR_NODES`). Inputs: max k, scenarios per participant, target, codes (default = estimated participants), return window (default 14), name, description.
+- Launch → confirm → `createPair` → the same-party session's page. The single path (`createMixedGroup` call, partner buttons, per-participant cost) is deleted from the component.
+- Unchanged: the server's `createMixedGroup`, the list and the session page for existing single sessions (no pair panel, no paired CSV columns), `utils/graphqlClient.ts createMixedGroup` (still used by the API-level tests).
+- `components/__tests__/AdminView.test.tsx`: the setup page shows「Launch Paired Sessions」and no「Single session」option.
+
+### E2E journey (`scripts/e2e/full-flow.mjs`)
+
+One 國民黨 pair created in the UI (8 codes) carries the whole journey; codes are read from the downloaded codes CSV. Participant objects get their code at run time (A = code 1, B = 2, C = 3; code 4 = C's device-used attempt; code 5 = the API no-consent start).
+
+| Step           | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Edge cases         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| 1 admin        | Login; the setup page has no single option; create the pair (party, sliders, 8 codes, name); pair and both groups saved with the settings; same pool in both; codes CSV; both links; Export Payments disabled                                                                                                                                                                                                                                                                                                | EC-13              |
+| 2 participantA | 國國 link: code field; wrong code → INVALID, logged; code in lower case → FIRST; consent gate; intro (wrong quiz first), Turnstile, 5 scenarios (one save dropped and retried), last scenario → debrief directly, reload, questionnaire, malformed email, dropped completeSurvey, done                                                                                                                                                                                                                    | EC-16, EC-1, EC-2  |
+| 3 participantB | Code 2, stops after 2 scenarios                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | —                 |
+| 4 database     | A's answers, response times, code `XXXX-XXXX`, email, Q1–Q8, consent, device, payout = debrief; visit 1, bound device                                                                                                                                                                                                                                                                                                                                                                                     | —                 |
+| 5 participantC | Leaves during the intro (no session); comes back, code again; refresh before confirming; closes the tab and returns (resumes by device, no welcome page); Back after confirming; finishes without a code step                                                                                                                                                                                                                                                                                                | EC-3…EC-6         |
+| 6 returnC      | Same device after completing: welcome page, own code → DONE, nothing changed; another code → DEVICE_USED                                                                                                                                                                                                                                                                                                                                                                                                   | EC-7, EC-18        |
+| 7 secondVisit  | A's code on the 國國 link from another device → DONE, API start refused; A's second visit on the 國民 link (device P2): SECOND, full flow, same scenarios reshuffled, leaves after 2; device P3: RESUME → scenario 3, no intro, finishes; B's code on the 國民 link → OTHER_IN_PROGRESS                                                                                                                                                                                                                   | EC-8, EC-17, EC-20 |
+| 8 ledger       | 國國 page: ledger rows A and C (B incomplete), A's code / email / round / points / fee / total = debrief, paired columns; payout card; panel 1 paired / 2 waiting / 5 unused, attempts, code column, budget; C marked invalid → gone from the ledger, panel 1 voided, C's code on the 國民 link → VOIDED; Add Codes, return-window Save; research CSV (Q1–Q8, Answered At, consent, device, code, email, response time, Visit / Visit Started At / Pool Index); 國民 page: A's visit-2 CSV and ledger row | EC-22              |
+| 9 dppPair      | 民進黨 pair from the setup page (民民 + 民國, DPP3 vs DPP4 / KMT2, same pool); a 國民黨 code on its link → INVALID; 民國 first, scenario 1 shows 民進黨 vs 國民黨                                                                                                                                                                                                                                                                                                                                           | EC-21              |
+| 10 entryPoints | Firefox: Chrome notice, 繼續 disabled; unknown group link                                                                                                                                                                                                                                                                                                                                                                                                                                                    | EC-10, EC-11       |
+| 11 apiGuards   | As before, plus a paired start without a code / with an unknown code →`CODE_REJECTED:INVALID`; the completed-answer check uses A's submission                                                                                                                                                                                                                                                                                                                                                             | EC-12              |
+| 12 deletePair  | Pairs made by API (`createPair`, one participant each): a survivor, a 國民黨 pair deleted from the list, a 民進黨 pair deleted from its session page. API delete refused without a login, with a participant cookie, with a forged token; invalid token → login page; Cancel; confirmation names both sessions; toast; both rows gone; 7 collections empty; survivor untouched                                                                                                                            | EC-15              |
+
+- Helpers: `startStudy(page, code)` = `enterCode` + consent + 繼續 (returns the status); `apiParticipant(groupId, participantId, { code, email })` starts with the code and completes without one; `expectTurnedAway` and `FULL_MSG` are deleted (only single-session gates used them).
+- Devices: A, B, C, E (A's other device), X, firefox, P2, P3 (A's visit 2 and resume), P4 (民進黨 participant).
+- Roadmap stages: admin sets up the pair → invite link and code (EC-16, EC-21, EC-10, EC-11) → intro (EC-1, EC-3) → scenarios (EC-4…EC-6) → outro (EC-2) → second visit (EC-17, EC-20) → coming back (EC-7, EC-8, EC-18) → ledger and codes panel (EC-13, EC-22) → the 民進黨 pair → direct API (EC-12) → removing a pair (EC-15).
+- Report: the study row names the pair (party, both group ids, codes); the ledger note says B (incomplete) and C (invalid) are not listed.
+
+### Simulation (`scripts/sim/simulate.mjs`)
+
+- One 國民黨 pair (`createPair`, codes = estimated participants). Code holder *n* gets `personaOf(n)` for both visits. A drop-out stops partway through visit 1 and never returns; any other holder comes once with probability 0.2, else takes the other session on a second device.
+- Rounds: run every unused code (8 at a time) → "time passes": for every code not paired, its visit-1 session `createdAt` and submission `completedAt` move 15 days back → `pairCodes` → `addCodes(suggested)` → until suggested = 0 (at most 12 rounds).
+- Ground truth: one record per visit (`participantId` = the visit's device, code, persona, visit, group, session, submission, assigned, answers, completed, email, Q1–Q8, shown payout).
+- Exports: research CSV and ledger of both sessions through the admin page (`research-國國.csv` …).
+- Checks: D0–D7 over both sessions (D4 compares the code stored at the start; D6 / D7 add the paired columns); D8 = every scenario ≥ target paired people, progress ≥ 100%, both completed; P1 same pool positions in both visits; P2 panel paired / lapsed = what holders did; P3 one visit-1 and one visit-2 session per returning holder; A1 / A2 on both CSVs together (per visit for straight-liners and speeders).
+
+## Phase 70 — Fixed code length and return window (REQ-420.1, .5, .25)
+
+Decided 2026-12-06: codes are always 8 characters, the return window is always 14 days; neither is a setting anywhere.
+
+- **Constants** (`utils/pairCodes.js`, shared by server and pages): `CODE_LENGTH = 8` (already a constant, no change) and new `RETURN_WINDOW_DAYS = 14`.
+- **Server**:
+  - `pairState` lapses a code when `now − anchor > RETURN_WINDOW_DAYS` (was `pair.returnWindowDays`), so existing pairs with another stored value also use 14.
+  - `Pair` model: `returnWindowDays` removed (old documents keep the field; it is ignored).
+  - GraphQL: `returnWindowDays` removed from `PairInput` and the `Pair` type; the `setReturnWindow` mutation removed. A client that still sends `returnWindowDays` gets a validation error.
+- **Setup page** (`SetupPanel.tsx`): the「Return window (days)」input is removed; the confirmation lists「Return window: 14 days (fixed)」.
+- **Codes panel** (`PairCodesPanel.tsx`): the「Return window (days)」input and「Save」removed; the header keeps「return window 14 days」.
+- **Client** (`utils/graphqlClient.ts`, `types.ts`): `setReturnWindow` and every `returnWindowDays` removed.
+- **Tests**:
+  - Unit (`paired-sessions.test.js`): the creation test no longer reads a stored window; the `setReturnWindow` admin check is removed; the lapse test no longer lengthens the window, and a new check confirms `PairInput` refuses `returnWindowDays`.
+  - E2E step 1: the setup page has no return-window input; step 8: the panel has no return-window input or Save and shows「return window 14 days」(replaces the Save 14 → 21 check).
+  - Sim: `createPair` without `returnWindowDays`; "time passes" moves first visits back `RETURN_WINDOW_DAYS + 1` days.
+
+## Phase 71 — Paired session page shows the pair (REQ-420.34, .39)
+
+Decided 2026-12-06 from the admin's review of the 國國 page.
+
+- **Role Assignment** (`GroupDetailView.tsx`): when the group has a `pairId`, the card shows「Participants: 國民黨」and one row per session of the pair from `pairData.groups`:「Partner in 國國 (this session): 國民黨」,「Partner in 國民: 民進黨」. Single sessions keep「Focal Node」/「Partner Node」.
+- **Public URL card**: shown only when `isMixedMode && !group.pairId`; a paired page has both links in the codes panel.
+- **Figure tooltips** (`PairCodesPanel.tsx`): each figure is a focusable `role="group"` named by its label (`aria-label`), with an ⓘ marker and a `role="tooltip"` box (`aria-describedby`) shown on hover and on keyboard focus (Tailwind `group-hover` / `group-focus`); the browser `title` is dropped. The last two figures align their box to the right so it stays inside the panel. Texts:
+  | Figure    | Tooltip                                                                                                                                                                                                      |
+  | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | Paired    | Codes that completed both sessions (國國 and 國民). Only paired codes count toward a scenario's target.                                                                                                      |
+  | Waiting   | Codes that started a session and are still inside the 14-day return window, not yet paired.                                                                                                                  |
+  | Lapsed    | Codes past the 14-day return window without completing both sessions, counted from the first completion (or the first start if unfinished). Their scenarios go to new codes; the holder may still come back. |
+  | Voided    | Codes with a submission marked invalid. They cannot take either session again.                                                                                                                               |
+  | Unused    | Codes never entered in either session.                                                                                                                                                                       |
+  | Suggested | Codes to add so every scenario can reach its target, after counting the unused codes. 0 = enough codes.                                                                                                      |
+  | Progress  | Paired codes × scenarios per participant ÷ (scenarios × target per scenario). At 100% both sessions are marked completed.                                                                                 |
+- **Codes list**: the「Codes to add」input and「Add Codes」move inside the「Codes (N)」`<details>`, above the table; Download Codes and the cost line stay outside.
+- **E2E**: figures read by `getByRole('group', { name })`; step 8 checks the Role Assignment rows, no Public URL card, a tooltip shown on hover, Codes to add hidden until「Codes」is opened.
+
+## Phase 72 — Failed attempts in the submission table (REQ-420.34, .40)
+
+Decided 2026-12-06 from the admin's review of the 國國 page.
+
+- `GroupDetailView.tsx`: the `showInvalid` boolean becomes `tab: 'valid' | 'invalid' | 'attempts'` (`showInvalid = tab === 'invalid'`, so the table code is unchanged). On a paired page a third tab「Failed attempts (N)」appears; N = `pairData.attempts` with `groupId` = this session. The tab shows `FailedAttempts` instead of the submission table; an empty list shows「No failed attempts」.
+- `PairCodesPanel.tsx`: the「Failed attempts」`<details>` is removed; its table becomes the exported `FailedAttempts({ attempts })` component (Time, Code entered, Device, Reason — the Session column is dropped, the tab is per session). Data still comes from `pairCodes` (newest 500 of the pair, filtered on the page).
+- E2E step 8: the tab's count = this session's attempts in the DB; the panel has no「Failed attempts」; opening the tab lists the wrong code ZZZZ-ZZZZ with reason INVALID.
+
+## Phase 73 — One list row per pair (REQ-420.3)
+
+Decided 2026-12-06: two rows per pair in「Batch & Progress」were confusing.
+
+- `GroupsTable.tsx`: before rendering, the groups are merged into rows: a single session is a row of one; the sessions sharing a `pairId` become one row at the position of the first, ordered same-party session first (its partner's party = the participants' party). Nothing changes on the server: `allSessionGroups` already returns `pairId`, and `completionPercentage` is already the pair's progress for both.
+- Row of a pair:
+  | Column        | Shows                                                                                                  |
+  | ------------- | ------------------------------------------------------------------------------------------------------ |
+  | Name          | the pair's name (the session name without its「・國國」suffix), badge「配對 國國 + 國民」, description |
+  | Focal         | the participants' party                                                                                |
+  | Partner       | one chip per session:「國國 國民黨」,「國民 民進黨」                                                   |
+  | Est. N, Max k | once (same config)                                                                                     |
+  | Progress      | the pair's progress; the bar is capped at full width, the number may pass 100%                         |
+  | Created       | the earlier session's time                                                                             |
+  | Actions       | 「View 國國」,「View 國民」, one「Delete」(confirmation names both sessions, REQ-420.4)                |
+- E2E step 12: a deleted pair leaves no row, the survivor is one row; the list's Delete is found in the pair's row by its name.
+
+## Phase 74 — Number of codes given by the system; setup page trimmed (REQ-420.1, .6)
+
+Decided 2026-12-06 from the admin's review of the setup page.
+
+- **Server** (`createPair`): `codeCount` becomes optional; without it the pair gets ⌈`totalScenarios` × target ÷ scenarios per participant⌉ codes, `totalScenarios` taken from the pool just created (the formula the setup page shows as「Est. Participants」). An explicit `codeCount` (1–5000) is still accepted for API-level tools (unit tests, e2e helpers); the admin pages never send it.
+- **Setup page** (`SetupPanel.tsx`): the「Codes」input and its state are removed; `codeCount` = the page's estimate, used for the cost, the preview and the confirmation. The「Creates … / Two sessions with the same parameters and one code list; each participant takes both.」card is removed and the party buttons take the full row; the preview's「Sessions: 國國 + 國民」names the sessions. Name and Description move from the right (preview) column to the top of the left Configuration card, above Participant Party, styled like the left column's fields; their placeholders are unchanged.
+- **Client** (`utils/graphqlClient.ts`): `codeCount` removed from `PairInput`.
+- **Tests**:
+  - Unit: a pair created without `codeCount` gets ⌈18 × 1 ÷ 5⌉ = 4 codes.
+  - E2E step 1: target set to 2 (Home, then →), so the system gives ⌈18 × 2 ÷ 5⌉ = 8 codes; no Codes input, no「Two sessions…」card, preview「Sessions: 國國 + 國民」. Step 9: the 民進黨 pair gets 4 codes.
+  - Sim: `createPair` without `codeCount`; the count at creation is read from `pairCodes`.
+
+## Phase 75 — Shorter code messages (REQ-420.11)
+
+Decided 2026-12-07: the PI revised the message column of `docs/prd-paired-sessions.md` §5.3.
+
+- **Shared** (`utils/pairCodes.js` `CODE_MESSAGES`): INVALID 代碼不正確 · FIRST 歡迎參與本實驗 · SECOND 歡迎回來本實驗 · RESUME 將從中斷處繼續實驗 · DONE 您已參與本實驗 · OTHER_IN_PROGRESS 請先用原連結完成實驗 · VOIDED and DEVICE_USED both 此代碼無法再參與. `CODE_CONTACT` (「若與您的情況不符，請聯絡研究人員」) and the statuses are unchanged, so the server, the failed-attempt reasons and the `CODE_REJECTED:<status>` errors do not change. The welcome page and the App gate read the same constants.
+- **Welcome page** (`SurveyWelcome.tsx`): the status box carries `data-code-status={status}`, so a test can tell VOIDED from DEVICE_USED now that their words are the same. Not shown to the participant.
+- **Tests**: the e2e compares with `CODE_MESSAGES`, so only its labels and captions change; EC-18 and EC-22 also check `data-code-status` (DEVICE_USED, VOIDED). No unit test uses the words.
+- Phase 68's tables above keep the old words as history.
+
+## Phase 76 — Email and notes per code (REQ-420.6, .34, .41)
+
+Decided 2026-12-07 from the admin's review of the「Codes」list.
+
+- **Model** (`Code`): `email`, `notes`, both `String`, default `''`. Deleted with the pair's codes (REQ-420.4), nothing else to clean.
+- **API**:
+  - `CodeRow` gains `email: String!`, `notes: String!` (from the code document in `pairState`).
+  - `updateCode(code: String!, email: String, notes: String): Boolean!` — admin. Sets only the fields sent (`$set`), so saving one field never overwrites the other. The code is normalized (REQ-420.7). `email` is trimmed; `''` clears it; otherwise it must look like `x@y.z` and be at most 254 characters → else `Invalid email`. `notes` is at most 1000 characters → else `Notes must be at most 1000 characters`. Unknown code → `Code not found`.
+- **Client** (`graphqlClient.ts`): `fetchPairCodes` asks for `email notes`; `updateCode(code, { email?, notes? })`.
+- **Panel** (`PairCodesPanel.tsx`): two columns after State, Email and Notes, each an input labelled `Email <code>` / `Notes <code>`, `maxLength` 254 / 1000. Uncontrolled with `key = field + saved value`: on blur (Enter blurs), if the value differs from the saved one, `updateCode`; success → toast「`<code>` saved」and the panel reloads (the input remounts with the saved value); failure → toast with the server message and the input goes back to the saved value. The codes CSV gains Email and Notes as its last two columns.
+- **Tests**:
+  - Unit: set both, set one (the other kept), clear, refuse a malformed email, over-long notes, an unknown code, a non-admin.
+  - E2E step 8: in the opened「Codes」list, fill A's Email then Notes and press Enter → both stored; B's Email「not-an-email」→「Invalid email」, stored and shown empty; the codes CSV carries A's email and notes. Step 1's codes-CSV header check gains `Email,Notes`.
+
+## Phase 77 — Failed attempts linked to each submission (REQ-420.36, .42)
+
+Decided 2026-12-07 with the PI: link by device across both sessions; a column with a mark and the list under the row; two CSV columns; the 90-day retention unchanged.
+
+- **Link rule** (server, `pairCodes`): an attempt belongs to code X when its `participantId` is one of X's devices — the union of `metadata.deviceIds` of X's sessions in either session of the pair (the first device is in `deviceIds` from creation, REQ-420.15) — or when `normalizeCode(codeEntered) === X`. One attempt can belong to several codes (a shared device that took different codes in the two sessions; a device that tried another code belongs to its own code, and the code it entered if that is one). Devices never in a session and codes that are not the pair's link to nothing: they stay only in the「Failed attempts (N)」tab.
+- **API**: `CodeRow.failedAttempts: [CodeAttempt!]!`, newest first. `pairState` rows carry the code's device set (`devices`, not in the schema). `pairCodes` reads all of the pair's attempts once (no limit; the 90-day TTL bounds them), indexes them by device and by normalized code entered, and fills every row; the tab's `attempts` stay the newest 500.
+  - ponytail: all attempts of the pair per call (thousands at worst inside 90 days); cap or page if a flood makes the panel slow.
+- **Client** (`graphqlClient.ts`, `types.ts`): `fetchPairCodes` asks for `failedAttempts { at codeEntered participantId groupId reason }`.
+- **Session page** (`GroupDetailView.tsx`), paired only:
+  - Valid / Invalid table: a「Failed attempts」column after Code; header `title` gives the rule. The row's code row is `pairData.codes` matched by `submission.registrationCode`. Cell = a button with the count and `data-flag` = `high` (red: any DEVICE_USED or VOIDED, or ≥ 3 INVALID) / `some` (amber) / `none` (grey, not clickable). Clicking toggles a full-width row under it with `<FailedAttempts>` showing a Session column.
+  - `attemptFlag(attempts)` and `reasonSummary(attempts)` (「INVALID×2; DEVICE_USED×1」, reasons in order of first appearance) live in `PairCodesPanel.tsx` next to `FailedAttempts`, which gains an optional `sessionLabel(groupId)` prop that adds the Session column.
+  - Export CSV: fetches `pairCodes` fresh when the export starts (so a page opened earlier exports current figures) and appends `Failed Attempts`, `Failed Attempt Reasons` to the paired columns.
+- **Tests**:
+  - Unit: a typo then success on the same device (linked), another code tried on the device (DEVICE_USED, linked to the device's own code), another device entering the code (linked by code), an unrelated device (not linked).
+  - E2E step 8: A's row count = the DB count by the link rule, ≥ 1 (the ZZZZ-ZZZZ entry from A's device); opening it lists ZZZZ-ZZZZ; C's row in the Invalid tab is `high` (C's device tried another code). The research CSV's two columns on A's rows equal the same count and summary.
+
+## Phase 78 — Each session of a pair has its own target (REQ-420.3, .22, .24, .27, .29, .37)
+
+Decided 2026-12-08 by the PI: a person who completes only one session counts. Each session of a pair collects its own target of completed answers per scenario; the unit is no longer the paired person. Everything else the PI was asked is as implemented (same picture, full second visit, no fixed fee, each visit paid on its own) and needs no code.
+
+- **Counts** (`pairState`, `resolvers.js`) — still recomputed from the pair's sessions and submissions on every call. Instead of one `expected[poolIndex]`:
+  - `bySession[g][i]` (expected answers): codes assigned to scenario `i` whose visit in session `g` is completed (a valid submission), or whose code is live — started, not voided, not lapsed — and so may still complete `g`.
+  - `done[g][i]` (completed answers): the completed ones only.
+  - A code's scenarios are those of its first visit, as before. `g` follows `pair.groupIds`.
+
+  | Code | Counts in a session it completed | Counts in a session it has not completed |
+  |---|---|---|
+  | Unused | — | no |
+  | Live (in progress, or waiting inside the window) | yes | yes |
+  | Paired | yes (both) | — |
+  | Lapsed | yes | no |
+  | Voided (one submission invalid) | yes — the other, valid submission | no |
+
+- **First visit** (`startPairedSession`): sort the session's pool by `expected[i] = min over g of bySession[g][i]`, ascending, random among equals, take the first `scenariosPerSession`. `pairState` returns this `expected`, so the call site does not change. The second visit is unchanged (same pool indexes, new order).
+- **Suggested**: `max(0, ⌈Σ_i max(0, target − expected[i]) ÷ scenariosPerSession⌉ − unused)`. A new code fills scenario `i` in both sessions, so the larger of the two gaps is what one code closes.
+- **Progress**: `stats.progress: [Float!]!` (was `Float!`), one figure per session in `pair.groupIds` order (the order of `PairCodes.groups`): `Σ_i min(target, done[g][i]) × 100 ÷ (totalScenarios × target)`. Capped per scenario, so it is 100 exactly when every scenario of the session is at its target, and never above.
+  - `SessionGroup.completionPercentage` of a paired session = its own figure.
+  - `refreshGroupStatus`: each session of the pair is `completed` when its own figure is 100, else `active`. The two can differ. A completed paired session still takes codes (REQ-420.18, unchanged: the paired path never checks the status).
+  - Not `Scenario.responseCount`: it is raised when an answer is saved, so it also counts visits that were never completed.
+- **Admin pages**:
+  - `PairCodesPanel.tsx`: the「Progress」figure lists both sessions (`國國 28%` / `國民 14%`). Tooltips reworded — Paired: completed both sessions; Lapsed: a completed session still counts, the other goes to new codes; Suggested: fills every scenario in both sessions; Progress: the formula above. Seven figures as before.
+  - `GroupsTable.tsx`: a pair's row shows one labelled bar per session; a single session's row is unchanged.
+  - `types.ts`: `stats.progress: number[]`. The client query is unchanged (a scalar list).
+- **Not changed**: lapse rule and the 14-day window (REQ-420.25, .26), code statuses and messages, second-visit scenarios, exports, the codes CSV, cost estimate, the single-session mode.
+- **Known consequence**: when someone completes only 國國, the replacement code answers the same scenarios in both sessions, so 國國 ends with one answer above the target there. Recruitment per drop-out is the same as before (one more code); only what counts as done changed.
+- **Tests**:
+  - Unit (`paired-sessions.test.js`): a session completes on its own while the other stays active; a lapsed code still counts in the session it completed and its scenarios are short in the other (suggested rises, the next first visit takes them); a voided code's other, valid visit still counts; progress per session, capped at 100; existing assignment tests keep passing with「expected answers」.
+  - E2E: the Progress tooltip text and the two per-session figures against the database.
+  - Simulation: D8 counts completed answers per session; new P4 (panel progress = the database, per session).
+

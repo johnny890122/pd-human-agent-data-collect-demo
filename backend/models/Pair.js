@@ -8,7 +8,7 @@ const pairSchema = new mongoose.Schema(
     name: { type: String, required: true },
     party: { type: String, enum: ['KMT', 'DPP'], required: true },
     groupIds: { type: [String], required: true }, // [same-party partner, cross-party partner]
-    returnWindowDays: { type: Number, required: true, default: 14 }, // REQ-420.25
+    // REQ-420.25: no return window here — it is RETURN_WINDOW_DAYS for every pair
   },
   { timestamps: true, collection: 'pairs' }
 );
@@ -18,6 +18,9 @@ const codeSchema = new mongoose.Schema(
   {
     _id: { type: String, required: true },
     pairId: { type: String, required: true, index: true },
+    // REQ-420.41: written by the research assistant on the codes list
+    email: { type: String, default: '' },
+    notes: { type: String, default: '' },
   },
   { timestamps: { createdAt: true, updatedAt: false }, collection: 'codes' }
 );

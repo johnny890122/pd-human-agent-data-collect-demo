@@ -14,7 +14,9 @@ import { PairModel, CodeModel, CodeAttemptModel } from '../models/Pair.js';
 import { resolvers } from '../graphql/resolvers.js';
 import { connectToDatabase } from '../db.js';
 import { QUESTIONNAIRE } from '../../utils/questionnaire.js';
-import { formatCode } from '../../utils/pairCodes.js';
+import { buildSchema, parse, validate } from 'graphql';
+import { typeDefs } from '../graphql/typeDefs.js';
+import { RETURN_WINDOW_DAYS, formatCode } from '../../utils/pairCodes.js';
 
 const M = resolvers.Mutation;
 const Q = resolvers.Query;
@@ -82,11 +84,15 @@ describe('creating a pair (REQ-420.1, .2, .5, .6)', () => {
     expect(groups.map((g) => g.name)).toEqual(['國民黨配對・國國', '國民黨配對・國民']);
     expect(groups.map((g) => [g.config.focalNode, g.config.opponentNode])).toEqual([['KMT1', 'KMT2'], ['KMT1', 'DPP4']]);
     expect(groups.every((g) => g.pairId === pairId && g.totalScenarios === 18 && g.config.scenariosPerSession === 5)).toBe(true);
-    expect((await PairModel.findById(pairId).lean()).returnWindowDays).toBe(14);
     expect(codes).toHaveLength(6);
     expect(codes.every((c) => /^[A-HJKMNP-Z2-9]{8}$/.test(c))).toBe(true);
     expect(await M.addCodes(null, { pairId, count: 3 }, admin)).toBe(3);
     expect(await CodeModel.countDocuments({ pairId })).toBe(9);
+  });
+
+  it('gives as many codes as estimated participants when no number is sent (REQ-420.1)', async () => {
+    const { codes } = await newPair({ codeCount: undefined, targetSizePerScenario: 2 });
+    expect(codes).toHaveLength(Math.ceil((18 * 2) / 5)); // 8
   });
 
   it('gives the same scenario the same poolIndex in both sessions', async () => {
@@ -102,7 +108,37 @@ describe('creating a pair (REQ-420.1, .2, .5, .6)', () => {
     const { pairId } = await newPair();
     await expect(M.addCodes(null, { pairId, count: 1 }, {})).rejects.toThrow('Unauthorized');
     await expect(Q.pairCodes(null, { pairId }, {})).rejects.toThrow('Unauthorized');
-    await expect(M.setReturnWindow(null, { pairId, days: 7 }, {})).rejects.toThrow('Unauthorized');
+  });
+
+  it('links failed attempts to a code by its devices and by the code entered (REQ-420.42)', async () => {
+    const { pairId, groupIds: [g0, g1], codes: [x, y, z] } = await newPair();
+    await check(g0, 'ZZZZ-ZZZZ', 'd1'); // a typo, then x on the same device
+    await visit(g0, x, 'd1');
+    await check(g0, y, 'd1'); // DEVICE_USED: x's device tries y
+    await check(g0, x, 'd9'); // DONE: x entered on a device x never used
+    await check(g1, 'YYYY-YYYY', 'd5'); // an unrelated device
+    const { codes, attempts } = await Q.pairCodes(null, { pairId }, admin);
+    const row = (c) => codes.find((r) => r.code === formatCode(c)).failedAttempts.map((a) => `${a.codeEntered}:${a.reason}`).sort();
+    expect(row(x)).toEqual(['ZZZZ-ZZZZ:INVALID', `${x}:DONE`, `${y}:DEVICE_USED`].sort());
+    expect(row(y)).toEqual([`${y}:DEVICE_USED`]); // by the code entered
+    expect(row(z)).toEqual([]);
+    expect(attempts).toHaveLength(4); // the tab still has every attempt, the unrelated one included
+  });
+
+  it('keeps the assistant\'s email and notes per code (REQ-420.41)', async () => {
+    const { pairId, codes: [code, other] } = await newPair();
+    const row = async (c) => (await Q.pairCodes(null, { pairId }, admin)).codes.find((r) => r.code === formatCode(c));
+    expect(await row(code)).toMatchObject({ email: '', notes: '' });
+    expect(await M.updateCode(null, { code: formatCode(code).toLowerCase(), email: ' a@example.com ', notes: '電話聯絡過' }, admin)).toBe(true);
+    await M.updateCode(null, { code, notes: '改約週五' }, admin); // only the field sent changes
+    expect(await row(code)).toMatchObject({ email: 'a@example.com', notes: '改約週五' });
+    expect(await row(other)).toMatchObject({ email: '', notes: '' });
+    await M.updateCode(null, { code, email: '' }, admin);
+    expect((await row(code)).email).toBe('');
+    await expect(M.updateCode(null, { code, email: 'not-an-email' }, admin)).rejects.toThrow('Invalid email');
+    await expect(M.updateCode(null, { code, notes: 'x'.repeat(1001) }, admin)).rejects.toThrow('at most 1000');
+    await expect(M.updateCode(null, { code: 'ZZZZZZZZ', notes: 'x' }, admin)).rejects.toThrow('Code not found');
+    await expect(M.updateCode(null, { code, notes: 'x' }, {})).rejects.toThrow('Unauthorized');
   });
 });
 
@@ -230,7 +266,7 @@ describe('scenario assignment (REQ-420.22–.28)', () => {
     expect(graph.scenarios.map((s) => s._id)).toEqual(session.scenarioIds); // shown in the stored (shuffled) order
   });
 
-  it('assigns the scenarios with the fewest expected pairs first', async () => {
+  it('assigns the scenarios with the fewest expected answers first', async () => {
     const { groupIds: [g1, g2], codes } = await newPair();
     const sets = [];
     for (const [i, code] of codes.slice(0, 4).entries()) sets.push(await poolIndexes((await start(i % 2 ? g2 : g1, code, `d${i}`)).sessionId));
@@ -247,14 +283,27 @@ describe('scenario assignment (REQ-420.22–.28)', () => {
     // a, b, c hold 15 of 18 scenarios; a's first visit now ended 15 days ago (window 14)
     await SubmissionModel.updateOne({ _id: lapsedVisit.submissionId }, { $set: { completedAt: new Date(Date.now() - 15 * DAY) } });
     const next = await poolIndexes((await start(g1, d, 'dd')).sessionId);
-    expect(next.some((i) => taken.includes(i))).toBe(false); // only the 3 untouched and a's 5 have 0 expected pairs
+    expect(next.some((i) => taken.includes(i))).toBe(false); // only the 3 untouched and a's 5 (short in 國民) have 0 expected answers
 
     const { stats } = await Q.pairCodes(null, { pairId }, admin);
     expect([stats.lapsed, stats.waiting]).toEqual([1, 3]);
+    expect(stats.progress).toEqual([(5 * 100) / 18, 0]); // REQ-420.27: the session a completed still counts
     expect(await check(g2, a, 'da')).toBe('SECOND'); // REQ-420.28
+  });
 
-    await M.setReturnWindow(null, { pairId, days: 30 }, admin); // a longer window: no longer lapsed
-    expect((await Q.pairCodes(null, { pairId }, admin)).stats.lapsed).toBe(0);
+  it('has a fixed 14-day return window that the API cannot set (REQ-420.25)', async () => {
+    expect(RETURN_WINDOW_DAYS).toBe(14);
+    expect(M.setReturnWindow).toBeUndefined();
+    const sent = parse('mutation { createPair(input: { party: "KMT", maxK: 1, scenariosPerSession: 5, targetSizePerScenario: 1, codeCount: 1, returnWindowDays: 30 }) { pairId } }');
+    expect(validate(buildSchema(typeDefs), sent).map((e) => e.message).join()).toMatch(/returnWindowDays/);
+
+    const { pairId, groupIds: [g1], codes: [a, b] } = await newPair();
+    for (const [code, days] of [[a, 13], [b, 15]]) {
+      const { submissionId } = await visit(g1, code, `d-${days}`);
+      await SubmissionModel.updateOne({ _id: submissionId }, { $set: { completedAt: new Date(Date.now() - days * DAY) } });
+    }
+    const { codes } = await Q.pairCodes(null, { pairId }, admin);
+    expect([a, b].map((code) => codes.find((row) => row.code === formatCode(code)).lapsed)).toEqual([false, true]);
   });
 
   it('a first visit still unfinished lapses from its start', async () => {
@@ -272,7 +321,40 @@ describe('scenario assignment (REQ-420.22–.28)', () => {
     const taken = [...await poolIndexes((await start(g1, b, 'db')).sessionId), ...await poolIndexes((await start(g1, c, 'dc')).sessionId)];
     await M.invalidateSubmission(null, { submissionId: voided.submissionId, isInvalid: true });
     const next = await poolIndexes((await start(g1, d, 'dd')).sessionId);
-    expect(next.some((i) => taken.includes(i))).toBe(false); // only the 3 untouched and a's 5 have 0 expected pairs
+    expect(next.some((i) => taken.includes(i))).toBe(false); // only the 3 untouched and a's 5 have 0 expected answers
+  });
+
+  it('counts each session on its own: a single visit counts, the other session is topped up (REQ-420.24, .27, .29, .37)', async () => {
+    const { pairId, groupIds: [g1, g2], codes } = await newPair();
+    const state = async () => (await Q.pairCodes(null, { pairId }, admin)).stats;
+    const status = async () => Promise.all([g1, g2].map(async (id) => (await SessionGroupModel.findById(id).lean()).status));
+    const once = [];
+    for (const [i, code] of codes.slice(0, 4).entries()) once.push(await visit(g1, code, `d${i}`)); // 20 answers over 18 scenarios, 國國 only
+    expect((await state()).progress).toEqual([100, 0]); // capped per scenario: two scenarios have 2 answers
+    expect(await status()).toEqual(['completed', 'active']);
+    expect((await state()).suggested).toBe(0); // all four may still come back for 國民
+
+    // none comes back: their 國國 answers stay, 國民 is short on all 18 scenarios → ⌈18 / 5⌉ = 4 codes, 2 unused
+    await SubmissionModel.updateMany({ _id: { $in: once.map((v) => v.submissionId) } }, { $set: { completedAt: new Date(Date.now() - 15 * DAY) } });
+    expect(await state()).toMatchObject({ paired: 0, lapsed: 4, unused: 2, suggested: 2, progress: [100, 0] });
+
+    // a lapsed code that returns counts; a replacement then takes scenarios still short in 國民
+    await visit(g2, codes[0], 'd0');
+    await visit(g2, codes[4], 'd4');
+    expect((await state()).progress).toEqual([100, (10 * 100) / 18]);
+    expect(await status()).toEqual(['completed', 'active']);
+    expect(await resolvers.SessionGroup.completionPercentage(await Q.sessionGroup(null, { id: g2 }))).toBe((10 * 100) / 18);
+  });
+
+  it('a voided code still counts in the other session it completed (REQ-420.27)', async () => {
+    const { pairId, groupIds: [g1, g2], codes: [a] } = await newPair();
+    await visit(g1, a, 'da');
+    const second = await visit(g2, a, 'da');
+    await M.invalidateSubmission(null, { submissionId: second.submissionId, isInvalid: true });
+    const { stats } = await Q.pairCodes(null, { pairId }, admin);
+    expect(stats).toMatchObject({ paired: 0, voided: 1, progress: [(5 * 100) / 18, 0] });
+    // 國民 is short on all 18 again: ⌈18 / 5⌉ = 4, minus 5 unused → 0
+    expect(stats.suggested).toBe(0);
   });
 });
 
@@ -301,7 +383,7 @@ describe('admin figures and deletion (REQ-420.4, .21, .29, .34, .37)', () => {
     await start(g2, b, 'db');
     const { stats, codes, groups } = await Q.pairCodes(null, { pairId }, admin);
     // 18 scenarios × target 1 − 10 expected = 8 short → ⌈8 / 5⌉ = 2, minus 4 unused → 0
-    expect(stats).toEqual({ total: 6, paired: 1, waiting: 1, lapsed: 0, voided: 0, unused: 4, suggested: 0, progress: (5 * 100) / 18 });
+    expect(stats).toEqual({ total: 6, paired: 1, waiting: 1, lapsed: 0, voided: 0, unused: 4, suggested: 0, progress: [(5 * 100) / 18, (5 * 100) / 18] });
     const rowA = codes.find((row) => row.code === formatCode(a));
     expect(rowA.visits.map((v) => v.status)).toEqual(['completed', 'completed']);
     expect(rowA.visits.every((v) => v.completedAt)).toBe(true);
@@ -316,7 +398,7 @@ describe('admin figures and deletion (REQ-420.4, .21, .29, .34, .37)', () => {
     expect((await Q.pairCodes(null, { pairId }, admin)).stats.suggested).toBe(Math.ceil(18 / 5) - 1);
   });
 
-  it('marks both sessions completed by paired codes, and keeps taking codes (REQ-420.18)', async () => {
+  it('marks both sessions completed once each has its answers, and keeps taking codes (REQ-420.18)', async () => {
     const { groupIds: [g1, g2], codes } = await newPair();
     for (const [i, code] of codes.slice(0, 4).entries()) {
       await visit(g1, code, `d${i}`);

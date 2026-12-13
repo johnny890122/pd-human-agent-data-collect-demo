@@ -22,7 +22,8 @@ const participantCells = (s: Submission) => [
 ];
 import ConfirmationModal from './ConfirmationModal';
 import { confirmDeleteGroup } from './GroupsTable';
-import PairCodesPanel from './PairCodesPanel';
+import PairCodesPanel, { FailedAttempts, attemptFlag, reasonSummary } from './PairCodesPanel';
+import { pairLabel } from '../utils/pairCodes.js';
 import { csvTimestamp, downloadCsv } from '../utils/csv';
 
 // Helper function to determine submission stage and progress
@@ -99,10 +100,19 @@ const GroupDetailView: React.FC = () => {
   const [expandedMixedRows, setExpandedMixedRows] = useState<Set<string>>(new Set());
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loadingSubmissions, setLoadingSubmissions] = useState<boolean>(false);
-  const [showInvalid, setShowInvalid] = useState(false);
+  const [tab, setTab] = useState<'valid' | 'invalid' | 'attempts'>('valid');
+  const showInvalid = tab === 'invalid';
   const [deleting, setDeleting] = useState(false);
   const [invalidatingId, setInvalidatingId] = useState<string | null>(null);
   const [pairData, setPairData] = useState<PairCodes | null>(null); // REQ-420.34
+  const attempts = pairData?.attempts.filter((a) => a.groupId === groupId) ?? []; // REQ-420.40: this session's
+  // REQ-420.42: a submission's failed attempts, by its code's row; one list open at a time
+  const linkedAttempts = (data: PairCodes | null, sub?: Submission) => data?.codes.find((c) => c.code === sub?.registrationCode)?.failedAttempts ?? [];
+  const [openAttempts, setOpenAttempts] = useState<string | null>(null);
+  const sessionLabel = (id: string) => {
+    const g = pairData?.groups.find((x) => x._id === id);
+    return g ? pairLabel(g.focalNode, g.opponentNode) : id;
+  };
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState>({
     isOpen: false,
     submissionId: null,
@@ -302,12 +312,15 @@ const GroupDetailView: React.FC = () => {
       // Step 2: Fetch all scenarios
       const scenarios = await fetchScenariosByIds(Array.from(scenarioIds));
       const scenariosMap = new Map(scenarios.map(s => [s._id, s]));
-      // REQ-420.36: paired sessions add the visit, when it started and the scenario's pool position
+      // REQ-420.36: paired sessions add the visit, when it started and the scenario's pool position;
+      // REQ-420.42: and the linked failed attempts, read fresh for the export
       const sessionMap = new Map(sessions.map(s => [s._id, s]));
+      const pairNow = group.pairId ? await fetchPairCodes(group.pairId) : null;
       const pairedCells = (submission: Submission, poolIndex?: number | null) => {
         if (!group.pairId) return [];
         const session = sessionMap.get(submission.sessionId);
-        return [session?.metadata?.visit?.toString() || '', session?.createdAt || '', poolIndex?.toString() ?? ''];
+        const linked = linkedAttempts(pairNow, submission);
+        return [session?.metadata?.visit?.toString() || '', session?.createdAt || '', poolIndex?.toString() ?? '', String(linked.length), reasonSummary(linked)];
       };
 
       // Step 3: Generate CSV rows (one row per answer)
@@ -428,7 +441,7 @@ const GroupDetailView: React.FC = () => {
         'Valid',
         'Submission Created At',
         'Submission Completed At',
-        ...(group.pairId ? ['Visit', 'Visit Started At', 'Pool Index'] : [])
+        ...(group.pairId ? ['Visit', 'Visit Started At', 'Pool Index', 'Failed Attempts', 'Failed Attempt Reasons'] : [])
       ];
 
       // Step 6: Download with a timestamped filename
@@ -664,23 +677,25 @@ const GroupDetailView: React.FC = () => {
           <div className="flex flex-col bg-white/70 px-4 py-3 rounded-xl border border-purple-200/80 shadow-sm">
             <span className="text-xs text-purple-800 font-semibold tracking-wider mb-2">Role Assignment</span>
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-purple-700">Focal Node:</span>
-                <span className="text-sm font-bold text-purple-900 bg-white px-2 py-0.5 rounded shadow-sm">
-                  {getFocalGroupLabel(group.config.focalNode)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-purple-700">Partner Node:</span>
-                <span className="text-sm font-bold text-purple-900 bg-white px-2 py-0.5 rounded shadow-sm">
-                  {getPartnerGroupLabel(group.config.opponentNode)}
-                </span>
-              </div>
+              {(group.pairId
+                // REQ-420.39: a paired page describes both sessions of the pair
+                ? [['Participants:', getFocalGroupLabel(group.config.focalNode)],
+                  ...(pairData?.groups ?? []).map((g) => [
+                    `Partner in ${pairLabel(g.focalNode, g.opponentNode)}${g._id === groupId ? ' (this session)' : ''}:`,
+                    g.opponentNode ? getPartnerGroupLabel(g.opponentNode) : '—',
+                  ])]
+                : [['Focal Node:', getFocalGroupLabel(group.config.focalNode)], ['Partner Node:', getPartnerGroupLabel(group.config.opponentNode)]]
+              ).map(([label, value]) => (
+                <div key={label} className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-purple-700">{label}</span>
+                  <span className="text-sm font-bold text-purple-900 bg-white px-2 py-0.5 rounded shadow-sm">{value}</span>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* Master URL for Mixed Mode */}
-          {isMixedMode && (
+          {/* Master URL for Mixed Mode; a paired page has both links in the codes panel (REQ-420.39) */}
+          {isMixedMode && !group.pairId && (
             <div className="flex flex-col bg-white/70 px-4 py-3 rounded-xl border border-purple-200/80 shadow-sm mt-3">
               <span className="text-xs text-purple-800 font-semibold tracking-wider mb-2">Public URL</span>
               <p className="text-xs text-purple-700 mb-2">
@@ -744,30 +759,29 @@ const GroupDetailView: React.FC = () => {
           {/* Tab-based view selector */}
           <div className="border-b border-gray-200 px-6 py-3">
             <div className="flex gap-6">
-              <button
-                onClick={() => setShowInvalid(false)}
-                className={`pb-2 px-1 text-sm font-medium transition-colors border-b-2 ${
-                  !showInvalid
-                    ? 'border-purple-600 text-purple-700'
-                    : 'border-transparent text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                Valid ({groupSubmissions.filter(s => !s.isInvalid).length})
-              </button>
-              <button
-                onClick={() => setShowInvalid(true)}
-                className={`pb-2 px-1 text-sm font-medium transition-colors border-b-2 ${
-                  showInvalid
-                    ? 'border-purple-600 text-purple-700'
-                    : 'border-transparent text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                Invalid ({groupSubmissions.filter(s => s.isInvalid).length})
-              </button>
+              {([
+                ['valid', `Valid (${groupSubmissions.filter(s => !s.isInvalid).length})`],
+                ['invalid', `Invalid (${groupSubmissions.filter(s => s.isInvalid).length})`],
+                ...(pairData ? [['attempts', `Failed attempts (${attempts.length})`]] : []),
+              ] as [typeof tab, string][]).map(([id, text]) => (
+                <button
+                  key={id}
+                  onClick={() => setTab(id)}
+                  className={`pb-2 px-1 text-sm font-medium transition-colors border-b-2 ${
+                    tab === id
+                      ? 'border-purple-600 text-purple-700'
+                      : 'border-transparent text-gray-500 hover:text-gray-700'
+                  }`}
+                >
+                  {text}
+                </button>
+              ))}
             </div>
           </div>
           
-          {sessions.length === 0 && group.mode === 'mixed' ? (
+          {tab === 'attempts' ? (
+            <FailedAttempts attempts={attempts} />
+          ) : sessions.length === 0 && group.mode === 'mixed' ? (
             <div className="px-6 py-12 text-center">
               <div className="text-purple-600 text-sm font-medium mb-2">Sessions Created Dynamically</div>
               <p className="text-gray-500 text-xs mb-1">
@@ -804,6 +818,11 @@ const GroupDetailView: React.FC = () => {
                       <th className="pb-3 font-bold text-gray-600 w-12">#</th>
                       <th className="pb-3 font-bold text-gray-600 w-48">Participant ID</th>
                       {group.pairId && <th className="pb-3 font-bold text-gray-600 w-28">Code</th>}
+                      {group.pairId && (
+                        <th className="pb-3 font-bold text-gray-600 w-24 cursor-help" title="Refused code entries in either session, from a device this code was used on or entering this code. Red: a device tried another code, a voided code was tried, or 3+ wrong codes. Kept 90 days.">
+                          Failed attempts ⓘ
+                        </th>
+                      )}
                       <th className="pb-3 font-bold text-gray-600 w-40">Scenarios</th>
                       <th className="pb-3 font-bold text-gray-600 w-32">Status</th>
                       <th className="pb-3 font-bold text-gray-600">Progress</th>
@@ -828,6 +847,8 @@ const GroupDetailView: React.FC = () => {
 
                      const stageInfo = submission ? getSubmissionStage(submission, totalScenarios, answeredCount) : null;
                      const isExpanded = expandedMixedRows.has(session._id);
+                     const linked = linkedAttempts(pairData, submission);
+                     const flag = attemptFlag(linked);
 
                       return (
                         <React.Fragment key={session._id}>
@@ -839,6 +860,21 @@ const GroupDetailView: React.FC = () => {
                               </div>
                             </td>
                             {group.pairId && <td className="py-3 font-mono text-xs">{submission?.registrationCode || ''}</td>}
+                            {group.pairId && (
+                              <td className="py-3">
+                                <button
+                                  type="button"
+                                  data-flag={flag}
+                                  disabled={!linked.length}
+                                  aria-expanded={openAttempts === session._id}
+                                  aria-label={`Failed attempts ${submission?.registrationCode ?? ''}`}
+                                  onClick={() => setOpenAttempts(openAttempts === session._id ? null : session._id)}
+                                  className={`min-w-[2rem] px-2 py-0.5 rounded text-xs font-semibold ${{ high: 'bg-red-100 text-red-700 hover:bg-red-200', some: 'bg-amber-100 text-amber-800 hover:bg-amber-200', none: 'text-gray-400' }[flag]}`}
+                                >
+                                  {linked.length}
+                                </button>
+                              </td>
+                            )}
                             <td className="py-3">
                               <button
                                 onClick={() => toggleMixedRow(session._id)}
@@ -941,9 +977,16 @@ const GroupDetailView: React.FC = () => {
                           </tr>
                           
                           {/* Expanded Row: Show Scenarios Details */}
+                          {openAttempts === session._id && (
+                            <tr className="bg-amber-50/40">
+                              <td colSpan={8} className="border-b border-gray-100">
+                                <FailedAttempts attempts={linked} sessionLabel={sessionLabel} />
+                              </td>
+                            </tr>
+                          )}
                           {isExpanded && (
                             <tr className={`bg-purple-50/20 ${submission?.isInvalid && !showInvalid ? 'opacity-40' : ''}`}>
-                              <td colSpan={group.pairId ? 7 : 6} className="px-4 py-3 border-b border-gray-100">
+                              <td colSpan={group.pairId ? 8 : 6} className="px-4 py-3 border-b border-gray-100">
                                 {session.scenarios && session.scenarios.length > 0 ? (
                                   <table className="w-full text-left text-xs bg-white rounded-md border border-purple-100 overflow-hidden">
                                     <thead className="bg-purple-50">

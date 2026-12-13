@@ -52,6 +52,17 @@ const GroupsTable: React.FC = () => {
     setDeletingId(null);
   };
 
+  // REQ-420.3: a pair's sessions make one row, the same-party session first
+  const label = (g: SessionGroup) => pairLabel(g.config.focalNode, g.config.opponentNode);
+  const crossParty = (g: SessionGroup) => getPartnerGroupLabel(g.config.opponentNode) !== getFocalGroupLabel(g.config.focalNode);
+  const rows = groups
+    .reduce<SessionGroup[][]>((acc, g) => {
+      const row = g.pairId ? acc.find((r) => r[0].pairId === g.pairId) : undefined;
+      if (row) row.push(g); else acc.push([g]);
+      return acc;
+    }, [])
+    .map((row) => row.sort((a, b) => Number(crossParty(a)) - Number(crossParty(b))));
+
   if (loading) {
     return (
       <div className="rounded-2xl border border-purple-100 bg-white shadow-sm p-8">
@@ -102,10 +113,8 @@ const GroupsTable: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-purple-50">
-              {groups.map(group => {
-                // Calculate completion based on completionPercentage if available
-                const progress = group.completionPercentage ?? 0;
-                
+              {rows.map(row => {
+                const group = row[0];
                 // Calculate estimated participants for mixed mode
                 const isMixedMode = group.mode === 'mixed';
                 const estParticipants = isMixedMode
@@ -113,14 +122,14 @@ const GroupsTable: React.FC = () => {
                   : null;
                 
                 return (
-                  <tr key={group._id} className="hover:bg-purple-50/40 transition-colors">
+                  <tr key={group.pairId ?? group._id} className="hover:bg-purple-50/40 transition-colors">
                     <td className="py-3 font-medium text-gray-900 max-w-xs">
                       <div className="truncate" title={group.name}>
-                        {group.name}
+                        {group.pairId ? group.name.replace(/・[^・]*$/, '') : group.name}
                       </div>
                       {group.pairId && (
                         <span className="inline-flex mt-0.5 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-semibold">
-                          配對 {pairLabel(group.config.focalNode, group.config.opponentNode)}
+                          配對 {row.map(label).join(' + ')}
                         </span>
                       )}
                       {group.description && (
@@ -135,9 +144,13 @@ const GroupsTable: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3">
-                      <span className="inline-flex px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-medium">
-                        {getPartnerGroupLabel(group.config.opponentNode)}
-                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {row.map((g) => (
+                          <span key={g._id} className="inline-flex px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-medium whitespace-nowrap">
+                            {group.pairId && `${label(g)} `}{getPartnerGroupLabel(g.config.opponentNode)}
+                          </span>
+                        ))}
+                      </div>
                     </td>
                     <td className="py-3">
                       <span className="font-bold text-gray-700 text-sm">
@@ -148,20 +161,23 @@ const GroupsTable: React.FC = () => {
                       {group.config.maxK || '-'}
                     </td>
                     <td className="py-3">
-                      <div className="flex items-center gap-2 min-w-[120px]">
-                        <span className="text-xs font-bold text-purple-600 whitespace-nowrap">
-                          {Math.floor(progress)}%
-                        </span>
-                        <div className="flex-1 min-w-[60px] bg-purple-100 rounded-full h-2">
-                          <div
-                            className="bg-purple-500 h-2 rounded-full transition-all"
-                            style={{ width: `${progress}%` }}
-                          />
-                        </div>
-                      </div>
+                      {/* REQ-420.3, .37: a pair shows each session's own progress */}
+                      {row.map((g) => {
+                        const progress = g.completionPercentage ?? 0;
+                        return (
+                          <div key={g._id} className="flex items-center gap-2 min-w-[120px]">
+                            <span className="text-xs font-bold text-purple-600 whitespace-nowrap">
+                              {group.pairId && `${label(g)} `}{Math.floor(progress)}%
+                            </span>
+                            <div className="flex-1 min-w-[60px] bg-purple-100 rounded-full h-2">
+                              <div className="bg-purple-500 h-2 rounded-full transition-all" style={{ width: `${Math.min(100, progress)}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </td>
                     <td className="py-3 text-gray-500 whitespace-nowrap">
-                      {new Date(group.createdAt).toLocaleString('zh-TW', {
+                      {new Date(Math.min(...row.map((g) => new Date(g.createdAt).getTime()))).toLocaleString('zh-TW', {
                         year: 'numeric',
                         month: '2-digit',
                         day: '2-digit',
@@ -171,12 +187,15 @@ const GroupsTable: React.FC = () => {
                     </td>
                     <td className="py-3">
                       <div className="flex gap-2">
-                        <button
-                          onClick={() => navigate(`/admin/view/batch/${group._id}`)}
-                          className="text-purple-600 hover:text-purple-800 hover:underline font-medium"
-                        >
-                          View
-                        </button>
+                        {row.map((g) => (
+                          <button
+                            key={g._id}
+                            onClick={() => navigate(`/admin/view/batch/${g._id}`)}
+                            className="text-purple-600 hover:text-purple-800 hover:underline font-medium whitespace-nowrap"
+                          >
+                            {group.pairId ? `View ${label(g)}` : 'View'}
+                          </button>
+                        ))}
                         <button
                           onClick={() => handleDelete(group)}
                           disabled={deletingId === group._id}

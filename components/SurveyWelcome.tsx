@@ -206,7 +206,7 @@ const SurveyWelcome: React.FC<SurveyWelcomeProps> = ({ paired = false, isTurnsti
               )}
               {codeError && <p className="text-sm text-red-600 font-medium">{codeError}</p>}
               {codeStatus && (
-                <div role="status" className={`rounded-xl border px-4 py-3 ${codeOk ? 'border-green-300 bg-green-50 text-green-900' : 'border-red-300 bg-red-50 text-red-900'}`}>
+                <div role="status" data-code-status={codeStatus} className={`rounded-xl border px-4 py-3 ${codeOk ? 'border-green-300 bg-green-50 text-green-900' : 'border-red-300 bg-red-50 text-red-900'}`}>
                   <p className="font-semibold">{CODE_MESSAGES[codeStatus as keyof typeof CODE_MESSAGES] ?? codeStatus}</p>
                   <p className="text-sm mt-1 opacity-80">{CODE_CONTACT}</p>
                 </div>

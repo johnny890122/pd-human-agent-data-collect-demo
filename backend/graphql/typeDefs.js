@@ -156,7 +156,6 @@ export const typeDefs = `#graphql
     name: String!
     party: String!
     groupIds: [ID!]!
-    returnWindowDays: Int!
   }
 
   type PairGroup {
@@ -182,6 +181,11 @@ export const typeDefs = `#graphql
     voided: Boolean!
     lapsed: Boolean!
     createdAt: String
+    """REQ-420.41: written by the research assistant"""
+    email: String!
+    notes: String!
+    """REQ-420.42: refused entries from this code's devices or entering this code, both sessions, newest first"""
+    failedAttempts: [CodeAttempt!]!
   }
 
   type PairStats {
@@ -192,7 +196,8 @@ export const typeDefs = `#graphql
     voided: Int!
     unused: Int!
     suggested: Int!
-    progress: Float!
+    """REQ-420.37: per session, in the order of PairCodes.groups; 0–100"""
+    progress: [Float!]!
   }
 
   type CodeAttempt {
@@ -218,8 +223,8 @@ export const typeDefs = `#graphql
     maxK: Int!
     scenariosPerSession: Int!
     targetSizePerScenario: Int!
-    codeCount: Int!
-    returnWindowDays: Int
+    "Optional; the admin pages leave it out and get the estimated participants (REQ-420.1)"
+    codeCount: Int
   }
 
   type PairResult {
@@ -316,7 +321,8 @@ export const typeDefs = `#graphql
     # Paired sessions (REQ-420)
     createPair(input: PairInput!): PairResult!
     addCodes(pairId: ID!, count: Int!): Int!
-    setReturnWindow(pairId: ID!, days: Int!): Pair!
+    """REQ-420.41: sets only the fields sent; an empty string clears one"""
+    updateCode(code: String!, email: String, notes: String): Boolean!
     """REQ-420.11: FIRST | SECOND | RESUME | INVALID | DONE | OTHER_IN_PROGRESS | VOIDED | DEVICE_USED"""
     checkCode(groupId: ID!, code: String!, participantId: String): String!
     

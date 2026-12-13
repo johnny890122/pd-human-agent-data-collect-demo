@@ -19,6 +19,8 @@ import {
 } from './utils/graphqlClient';
 import { loadSession, saveSession, clearSession } from './utils/surveySession';
 import { getParticipantId } from './utils/participantId';
+import { readPairCode } from './utils/consent';
+import { CODE_CONTACT, CODE_MESSAGES } from './utils/pairCodes.js';
 import { INITIAL_SETUP, TOAST_DURATION_MS, ANSWER_LOCKED_MSG } from './constants';
 
 // REQ-402.4: opening an earlier scenario's URL returns to where the participant was
@@ -44,6 +46,9 @@ const App: React.FC = () => {
   const [mixedModeScenariosPerSession, setMixedModeScenariosPerSession] = useState<number | null>(null);
   // REQ-405.1 / REQ-405.2: why a visitor cannot enter (full group, unknown invite link)
   const [entryGate, setEntryGate] = useState<'full' | 'unknown' | null>(null);
+  // REQ-420: the link belongs to a pair (welcome page asks for the code); a code refused when the first scenario is entered
+  const [isPairedGroup, setIsPairedGroup] = useState(false);
+  const [codeGate, setCodeGate] = useState<string | null>(null);
   const [restoredSubmissionId, setRestoredSubmissionId] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const [isTurnstileVerified, setIsTurnstileVerified] = useState(false);
@@ -165,6 +170,8 @@ const App: React.FC = () => {
                 const groupInfo = await fetchSessionGroup(groupIdFromUrl);
                 // A fetch error lands in the catch below and shows no gate (REQ-405.2)
                 if (!groupInfo) setEntryGate('unknown');
+                // REQ-420.18: a paired session counts codes, not devices, and never closes
+                else if (groupInfo.pairId) setIsPairedGroup(true);
                 else if (groupInfo.status === 'completed' || await participatedElsewhere(groupIdFromUrl, participantId)) setEntryGate('full');
                 if (groupInfo?.config?.scenariosPerSession) {
                   setMixedModeScenariosPerSession(groupInfo.config.scenariosPerSession);
@@ -295,7 +302,8 @@ const App: React.FC = () => {
         console.log('[App] Creating Mixed Mode session for group:', pendingMixedGroupId);
         
         const participantId = await getParticipantId();
-        const result = await startMixedSession(pendingMixedGroupId, participantId);
+        // REQ-420.14: a paired session re-checks the code from the welcome page here
+        const result = await startMixedSession(pendingMixedGroupId, participantId, readPairCode());
         console.log('[App] Mixed session created:', result.sessionId);
         
         // Update URL to use sessionId (unified flow)
@@ -391,6 +399,7 @@ const App: React.FC = () => {
       const message = error instanceof Error ? error.message : 'Unknown error';
       // REQ-405.1 / REQ-313.1: the group filled up, or this device started elsewhere, during the intro
       if (message.includes('GROUP_FULL') || message.includes('ALREADY_PARTICIPATED')) setEntryGate('full');
+      else if (message.includes('CODE_REJECTED:')) setCodeGate(message.split('CODE_REJECTED:')[1]);
       else setBackendNotice(`Could not start survey session: ${message}`);
       return undefined;
     }
@@ -455,6 +464,7 @@ const App: React.FC = () => {
   }
 
   const isSurveyRoute = location.pathname.startsWith('/survey') && !location.pathname.startsWith('/survey/outro');
+  const isPairedSession = Boolean(session?.metadata?.visit); // REQ-420.32
   const isSessionFull = (setup.submissionCount || 0) >= setup.sampleSize;
 
   const gate = (title: string, body: string) => (
@@ -469,6 +479,9 @@ const App: React.FC = () => {
 
   if (isSurveyRoute && isSessionFull && !restoredSubmissionId) return gate('無法參與實驗', FULL_BODY);
   if (location.pathname.startsWith('/survey') && entryGate === 'full') return gate('無法參與實驗', FULL_BODY);
+  if (location.pathname.startsWith('/survey') && codeGate) {
+    return gate(CODE_MESSAGES[codeGate as keyof typeof CODE_MESSAGES] ?? '無法參與實驗', CODE_CONTACT);
+  }
   if (location.pathname.startsWith('/survey') && entryGate === 'unknown') {
     return gate('找不到此實驗', '此邀請連結無效或實驗已結束，請向研究人員確認連結是否正確。');
   }
@@ -528,7 +541,10 @@ const App: React.FC = () => {
             </ProtectedRoute>
           }
         />
-        <Route path="/survey/welcome" element={<SurveyWelcome />} />
+        <Route
+          path="/survey/welcome"
+          element={<SurveyWelcome paired={isPairedGroup} isTurnstileVerified={isTurnstileVerified} onTurnstileVerified={() => setIsTurnstileVerified(true)} />}
+        />
         <Route
           path="/survey/intro/:introStep"
           element={
@@ -541,6 +557,7 @@ const App: React.FC = () => {
               initialEntryId={restoredSubmissionId}
               isTurnstileVerified={isTurnstileVerified}
               onTurnstileVerified={() => setIsTurnstileVerified(true)}
+              paired={isPairedSession}
               mixedModeScenariosPerSession={mixedModeScenariosPerSession}
             />
           }
@@ -557,6 +574,7 @@ const App: React.FC = () => {
               initialEntryId={restoredSubmissionId}
               isTurnstileVerified={isTurnstileVerified}
               onTurnstileVerified={() => setIsTurnstileVerified(true)}
+              paired={isPairedSession}
               mixedModeScenariosPerSession={mixedModeScenariosPerSession}
             />
           }
@@ -573,6 +591,7 @@ const App: React.FC = () => {
               initialEntryId={restoredSubmissionId}
               isTurnstileVerified={isTurnstileVerified}
               onTurnstileVerified={() => setIsTurnstileVerified(true)}
+              paired={isPairedSession}
             />
           }
         />
@@ -590,6 +609,7 @@ const App: React.FC = () => {
               initialEntryId={restoredSubmissionId}
               isTurnstileVerified={isTurnstileVerified}
               onTurnstileVerified={() => setIsTurnstileVerified(true)}
+              paired={isPairedSession}
             />
           }
         />

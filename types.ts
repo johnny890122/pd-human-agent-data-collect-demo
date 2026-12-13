@@ -24,6 +24,7 @@ export interface Scenario {
   activeEdgeIds: string[];
   edgeStates: Record<string, EdgeState>;
   scenarioIndex?: number;
+  poolIndex?: number | null;  // REQ-420.23: equal across the two sessions of a pair
   groupId?: string | null;
   targetSize: number;
   responseCount: number;
@@ -47,6 +48,7 @@ export interface Session {
   metadata?: {
     participantId?: string | null;
     createdFor?: SessionMode | null;
+    visit?: number | null;  // REQ-420: 1 or 2 in a paired session
   };
   createdAt: string;
   updatedAt: string;
@@ -121,6 +123,27 @@ export interface SessionGroup {
   status?: 'active' | 'completed';  // REQ-309: completed once every scenario reached its target
   mode?: SessionMode;  // Virtual field
   completionPercentage?: number;  // Virtual field
+  pairId?: string | null;  // REQ-420: set for both sessions of a pair
   createdAt: string;
   updatedAt: string;
+}
+
+// REQ-420.34: the codes panel of a pair
+export type CodeVisitStatus = 'not_started' | 'in_progress' | 'completed' | 'voided';
+export interface PairCodes {
+  pair: { _id: string; name: string; party: 'KMT' | 'DPP'; groupIds: string[] };
+  groups: { _id: string; name: string; focalNode: string | null; opponentNode: string | null }[];
+  codes: {
+    code: string;
+    visits: { groupId: string; status: CodeVisitStatus; visit: number | null; startedAt: string | null; completedAt: string | null }[];
+    paired: boolean;
+    voided: boolean;
+    lapsed: boolean;
+    createdAt: string | null;
+    email: string;
+    notes: string;
+    failedAttempts: PairCodes['attempts'];
+  }[];
+  stats: { total: number; paired: number; waiting: number; lapsed: number; voided: number; unused: number; suggested: number; progress: number[] }; // progress: per session, in the order of groups (REQ-420.37)
+  attempts: { at: string; codeEntered: string; participantId: string | null; groupId: string; reason: string }[];
 }

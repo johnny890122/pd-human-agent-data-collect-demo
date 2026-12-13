@@ -1,4 +1,4 @@
-import { Session, Scenario, SessionGroup as SessionGroupType, Submission as SubmissionType, QuestionnaireAnswer } from '../types';
+import { Session, Scenario, SessionGroup as SessionGroupType, Submission as SubmissionType, QuestionnaireAnswer, PairCodes } from '../types';
 import { readConsent } from './consent';
 
 const GRAPHQL_ENDPOINT = import.meta.env.VITE_GRAPHQL_ENDPOINT ?? '/graphql';
@@ -76,6 +76,7 @@ export async function fetchSession(id: string): Promise<Session | null> {
         metadata {
           participantId
           createdFor
+          visit
         }
         createdAt
         updatedAt
@@ -112,6 +113,7 @@ export async function findUserSession(groupId: string, participantId: string): P
         metadata {
           participantId
           createdFor
+          visit
         }
         createdAt
         updatedAt
@@ -143,12 +145,16 @@ export async function fetchSessionsByGroup(groupId: string): Promise<Session[]> 
           _id
           edgeStates
           scenarioIndex
+          poolIndex
           activeEdgeIds
         }
         focalNode
         opponentNode
         sampleSize
         submissionCount
+        metadata {
+          visit
+        }
         createdAt
       }
     }
@@ -316,11 +322,12 @@ export async function createMixedGroup(
 
 export async function startMixedSession(
   groupId: string,
-  participantId?: string
+  participantId?: string,
+  code?: string | null
 ): Promise<MixedSessionResult> {
   const mutation = `
-    mutation StartMixedSession($groupId: ID!, $participantId: String) {
-      startMixedSession(groupId: $groupId, participantId: $participantId) {
+    mutation StartMixedSession($groupId: ID!, $participantId: String, $code: String) {
+      startMixedSession(groupId: $groupId, participantId: $participantId, code: $code) {
         sessionId
         assignedScenarios {
           _id
@@ -340,6 +347,7 @@ export async function startMixedSession(
   const data = await runGraphQL<{ startMixedSession: MixedSessionResult }>(mutation, {
     groupId,
     participantId: participantId || null,
+    code: code || null, // REQ-420: paired sessions only; ignored elsewhere
   });
 
   return data.startMixedSession;
@@ -369,6 +377,7 @@ export async function fetchAllSessionGroups(): Promise<SessionGroupType[]> {
         totalScenarios
         mode
         completionPercentage
+        pairId
         createdAt
         updatedAt
       }
@@ -400,6 +409,7 @@ export async function fetchSessionGroup(id: string): Promise<SessionGroupType | 
         mode
         status
         completionPercentage
+        pairId
         createdAt
         updatedAt
       }
@@ -498,7 +508,7 @@ export async function completeSurvey(
   questionnaire: QuestionnaireAnswer[]
 ): Promise<SubmissionType> {
   const mutation = `
-    mutation CompleteSurvey($submissionId: ID!, $registrationCode: String!, $email: String!, $questionnaire: [QuestionnaireAnswerInput!]!) {
+    mutation CompleteSurvey($submissionId: ID!, $registrationCode: String, $email: String!, $questionnaire: [QuestionnaireAnswerInput!]!) {
       completeSurvey(submissionId: $submissionId, registrationCode: $registrationCode, email: $email, questionnaire: $questionnaire) {
         _id
         isCompleted
@@ -677,6 +687,7 @@ export async function fetchScenariosByIds(ids: string[]): Promise<Scenario[]> {
       scenarios(ids: $ids) {
         _id
         scenarioIndex
+        poolIndex
         focalNode
         opponentNode
         activeEdgeIds
@@ -692,6 +703,57 @@ export async function fetchScenariosByIds(ids: string[]): Promise<Scenario[]> {
     console.error("Failed to fetch scenarios by IDs:", error);
     return [];
   }
+}
+
+// ============================================================================
+// Paired sessions (REQ-420)
+// ============================================================================
+
+export interface PairInput {
+  name?: string;
+  description?: string;
+  party: 'KMT' | 'DPP';
+  maxK: number;
+  scenariosPerSession: number;
+  targetSizePerScenario: number;
+}
+
+export async function createPair(input: PairInput): Promise<{ pairId: string; groupIds: string[] }> {
+  const data = await runGraphQL<{ createPair: { pairId: string; groupIds: string[] } }>(
+    'mutation CreatePair($input: PairInput!) { createPair(input: $input) { pairId groupIds } }', { input });
+  return data.createPair;
+}
+
+/** REQ-420.11: FIRST | SECOND | RESUME | INVALID | DONE | OTHER_IN_PROGRESS | VOIDED | DEVICE_USED */
+export async function checkCode(groupId: string, code: string, participantId: string): Promise<string> {
+  const data = await runGraphQL<{ checkCode: string }>(
+    'mutation CheckCode($groupId: ID!, $code: String!, $participantId: String) { checkCode(groupId: $groupId, code: $code, participantId: $participantId) }',
+    { groupId, code, participantId });
+  return data.checkCode;
+}
+
+export async function fetchPairCodes(pairId: string): Promise<PairCodes> {
+  const data = await runGraphQL<{ pairCodes: PairCodes }>(`
+    query PairCodes($pairId: ID!) {
+      pairCodes(pairId: $pairId) {
+        pair { _id name party groupIds }
+        groups { _id name focalNode opponentNode }
+        codes { code paired voided lapsed createdAt email notes visits { groupId status visit startedAt completedAt } failedAttempts { at codeEntered participantId groupId reason } }
+        stats { total paired waiting lapsed voided unused suggested progress }
+        attempts { at codeEntered participantId groupId reason }
+      }
+    }`, { pairId });
+  return data.pairCodes;
+}
+
+export async function addCodes(pairId: string, count: number): Promise<number> {
+  const data = await runGraphQL<{ addCodes: number }>('mutation AddCodes($pairId: ID!, $count: Int!) { addCodes(pairId: $pairId, count: $count) }', { pairId, count });
+  return data.addCodes;
+}
+
+/** REQ-420.41: sets only the fields given. */
+export async function updateCode(code: string, fields: { email?: string; notes?: string }): Promise<void> {
+  await runGraphQL('mutation UpdateCode($code: String!, $email: String, $notes: String) { updateCode(code: $code, email: $email, notes: $notes) }', { code, ...fields });
 }
 
 // ============================================================================

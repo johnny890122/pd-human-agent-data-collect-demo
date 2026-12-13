@@ -1,10 +1,14 @@
-// Simulated pilot data check (NFR-9; docs/design.md Phase 55).
-// Fills a local Mixed Mode study with simulated participants of known behaviour (personas),
-// exports the research CSV and the payment ledger from the real admin page, and checks every
-// value against what was sent — so data problems show up before real participants are recruited.
+// Simulated pilot data check (NFR-9; docs/design.md Phases 55, 68, 69).
+// Fills a local paired study (REQ-420: one 國民黨 pair, sessions 國國 + 國民) with simulated code holders
+// of known behaviour (personas). Each holder takes both sessions on two devices; some come only once,
+// drop-outs stop partway. Their codes lapse and codes are added as the admin page suggests until every
+// scenario has its target of completed answers in each session (REQ-420.24). Then the research CSV and the payment ledger of both sessions
+// are exported from the real admin page and every value is checked against what was sent — so data
+// problems show up before real participants are recruited.
 // Usage: npm run sim:data   (builds dist/ first)
 // Env: SIM_MAX_K (2) SIM_PER_SESSION (10) SIM_TARGET (2) SIM_CONCURRENCY (8) SIM_SEED (1) SIM_PORT (3300)
-// Output: test-results/sim/<timestamp>/ — report.md, research.csv, payments.csv, ground-truth.json, server.log
+// Output: test-results/sim/<timestamp>/ — report.md, research-國國.csv, research-國民.csv, payments-國國.csv,
+//         payments-國民.csv, ground-truth.json, server.log
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { existsSync, createWriteStream } from 'node:fs';
@@ -20,15 +24,15 @@ import { SessionGroupModel } from '../../backend/models/SessionGroup.js';
 import { SessionModel } from '../../backend/models/Session.js';
 import { ScenarioModel } from '../../backend/models/Scenario.js';
 import { SubmissionModel } from '../../backend/models/Submission.js';
+import { RETURN_WINDOW_DAYS, normalizeCode, pairLabel } from '../../utils/pairCodes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const env = (name, fallback) => Number(process.env[name] ?? fallback);
 const PORT = env('SIM_PORT', 3300);
 const BASE_URL = `http://localhost:${PORT}`;
 const ADMIN_PASSWORD = 'sim-admin';
-const STUDY = { maxK: env('SIM_MAX_K', 2), scenariosPerSession: env('SIM_PER_SESSION', 10), targetSizePerScenario: env('SIM_TARGET', 2), focalNode: 'KMT1', opponentNode: 'DPP4' };
+const STUDY = { party: 'KMT', maxK: env('SIM_MAX_K', 2), scenariosPerSession: env('SIM_PER_SESSION', 10), targetSizePerScenario: env('SIM_TARGET', 2) };
 const CONCURRENCY = env('SIM_CONCURRENCY', 8);
-const MAX_PARTICIPANTS = env('SIM_MAX_PARTICIPANTS', 2000);
 const PLANTED_SLOPE = 0.6; // Conditional: p = 0.2 + 0.6 × share
 const stamp = new Date().toLocaleString('sv').replace(/\D/g, '').replace(/^(\d{8})/, '$1_'); // local time, as the e2e
 const OUT_DIR = path.join(ROOT, 'test-results/sim', stamp);
@@ -77,23 +81,20 @@ async function gql(query, variables = {}, headers = PARTICIPANT) {
   return body.data;
 }
 
-/** One simulated participant through the same calls the survey page makes. Returns its ground truth, or null when the group is full. */
-async function participant(n, groupId) {
-  const persona = personaOf(n);
-  const id = `sim-${String(n).padStart(4, '0')}`;
-  let s;
-  try {
-    ({ startMixedSession: s } = await gql(
-      'mutation($g: ID!, $p: String) { startMixedSession(groupId: $g, participantId: $p) { sessionId assignedScenarios { _id edgeStates } } }',
-      { g: groupId, p: id }));
-  } catch (error) {
-    if (/GROUP_FULL/.test(error.message)) return null;
-    throw error;
-  }
+/**
+ * One visit through the same calls the survey page makes: the code is taken at the start, not at the end
+ * (REQ-420.14, .32). `stopAfter` answers, then the visit is left (a drop-out). Returns the visit's ground truth.
+ */
+async function visit({ code, groupId, persona, participantId, visitNo, stopAfter = Infinity }) {
+  const { startMixedSession: s } = await gql(
+    'mutation($g: ID!, $p: String, $c: String) { startMixedSession(groupId: $g, participantId: $p, code: $c) { sessionId assignedScenarios { _id edgeStates } } }',
+    { g: groupId, p: participantId, c: code });
   const consent = { consentedAt: new Date().toISOString(), version: 'sim' }; // REQ-417
-  const { startSurvey: sub } = await gql('mutation($s: ID!, $p: String, $c: ConsentInput) { startSurvey(sessionId: $s, participantId: $p, consent: $c) { _id } }', { s: s.sessionId, p: id, c: consent });
-  const truth = { participantId: id, persona: persona.name, sessionId: s.sessionId, submissionId: sub._id, assigned: s.assignedScenarios.map((x) => x._id), answers: [], completed: false };
-  const stopAfter = persona.dropout ? 1 + Math.floor(rand() * Math.max(1, s.assignedScenarios.length - 1)) : Infinity;
+  const { startSurvey: sub } = await gql('mutation($s: ID!, $p: String, $c: ConsentInput) { startSurvey(sessionId: $s, participantId: $p, consent: $c) { _id } }', { s: s.sessionId, p: participantId, c: consent });
+  const truth = {
+    participantId, code, persona: persona.name, visit: visitNo, groupId, sessionId: s.sessionId, submissionId: sub._id,
+    assigned: s.assignedScenarios.map((x) => x._id), answers: [], completed: false,
+  };
   const save = 'mutation($id: ID!, $sc: ID!, $v: Float!, $t: Int!) { saveSurveyAnswer(submissionId: $id, scenarioId: $sc, cooperationProbability: $v, responseTime: $t) { _id } }';
   for (const scenario of s.assignedScenarios.slice(0, stopAfter)) {
     const answer = { scenarioId: scenario._id, p: persona.p(scenario), responseTime: persona.rt() };
@@ -102,33 +103,33 @@ async function participant(n, groupId) {
     if (persona.retry) await gql(save, vars); // a network retry of the same confirm
     truth.answers.push(answer);
   }
-  if (persona.dropout) return truth;
+  if (truth.answers.length < truth.assigned.length) return truth;
   const { drawRealisedRound: draw } = await gql('mutation($id: ID!) { drawRealisedRound(submissionId: $id) { payoutNtd } }', { id: sub._id });
-  truth.code = `SIM${String(n).padStart(4, '0')}`;
-  truth.email = `${id}@example.com`;
+  truth.email = `${participantId}@example.com`;
   // REQ-416: the option text
   truth.questionnaire = QUESTIONNAIRE.map((q) => ({ questionId: q.id, answer: q.options[Math.floor(rand() * q.options.length)] }));
   await gql(
-    'mutation($id: ID!, $code: String!, $email: String!, $q: [QuestionnaireAnswerInput!]!) { completeSurvey(submissionId: $id, registrationCode: $code, email: $email, questionnaire: $q) { _id } }',
-    { id: sub._id, code: truth.code, email: truth.email, q: truth.questionnaire });
+    'mutation($id: ID!, $email: String!, $q: [QuestionnaireAnswerInput!]!) { completeSurvey(submissionId: $id, email: $email, questionnaire: $q) { _id } }',
+    { id: sub._id, email: truth.email, q: truth.questionnaire });
   truth.completed = true;
   truth.shownPayoutNtd = draw.payoutNtd;
   return truth;
 }
 
-/** Workers keep recruiting until the server turns new participants away. */
-async function recruit(groupId) {
-  const truths = [];
-  let next = 0;
-  let full = false;
-  const worker = async () => {
-    while (!full && next < MAX_PARTICIPANTS) {
-      const t = await participant(++next, groupId);
-      if (t) truths.push(t); else full = true;
-    }
-  };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-  return { truths, full };
+/**
+ * Code holder `n`: one persona for both visits, each on its own device. Either session may come first
+ * (REQ-420.13). A drop-out stops partway through visit 1 and never returns; others come once with ONCE_SHARE.
+ */
+async function codeHolder(n, code, groupIds) {
+  const persona = personaOf(n);
+  const once = !persona.dropout && rand() < ONCE_SHARE;
+  const order = rand() < 0.5 ? groupIds : [...groupIds].reverse();
+  const visits = [];
+  for (const [i, groupId] of order.slice(0, persona.dropout || once ? 1 : 2).entries()) {
+    const stopAfter = persona.dropout ? 1 + Math.floor(rand() * Math.max(1, STUDY.scenariosPerSession - 1)) : Infinity;
+    visits.push(await visit({ code, groupId, persona, participantId: `sim-${String(n).padStart(4, '0')}-${i + 1}`, visitNo: i + 1, stopAfter }));
+  }
+  return { n, code, persona: persona.name, once, dropout: Boolean(persona.dropout), visits };
 }
 
 // ── Export through the admin page ────────────────────────────────────────────
@@ -149,27 +150,69 @@ function parseCsv(text) {
   return { header, raw: text, rows: body.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? '']))) };
 }
 
-async function exportCsvs(groupId, token) {
+/** Export CSV and Export Payments from each session's admin page, in Chrome. */
+async function exportCsvs(groups, token) {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
     const context = await browser.newContext({ acceptDownloads: true });
     await context.route(/cdn\.tailwindcss\.com|challenges\.cloudflare\.com/, (route) => route.abort());
     await context.addInitScript((t) => localStorage.setItem('token', t), token);
     const page = await context.newPage();
-    await page.goto(`${BASE_URL}/admin/view/batch/${groupId}`);
     const out = {};
-    for (const [label, file] of [['Export CSV', 'research.csv'], ['Export Payments', 'payments.csv']]) {
-      const button = page.getByRole('button', { name: label }).first();
-      await button.waitFor({ state: 'visible', timeout: 30_000 });
-      await page.waitForFunction((el) => !el.disabled, await button.elementHandle(), { timeout: 30_000 });
-      const [download] = await Promise.all([page.waitForEvent('download'), button.click({ force: true })]);
-      await download.saveAs(path.join(OUT_DIR, file));
-      out[file] = parseCsv((await fs.readFile(path.join(OUT_DIR, file), 'utf8')).replace(/^﻿/, ''));
+    for (const { groupId, label } of groups) {
+      await page.goto(`${BASE_URL}/admin/view/batch/${groupId}`);
+      out[label] = {};
+      for (const [button, kind] of [['Export CSV', 'research'], ['Export Payments', 'payments']]) {
+        const el = page.getByRole('button', { name: button }).first();
+        await el.waitFor({ state: 'visible', timeout: 30_000 });
+        await page.waitForFunction((x) => !x.disabled, await el.elementHandle(), { timeout: 30_000 });
+        const file = `${kind}-${label}.csv`;
+        const [download] = await Promise.all([page.waitForEvent('download'), el.click({ force: true })]);
+        await download.saveAs(path.join(OUT_DIR, file));
+        out[label][kind] = parseCsv((await fs.readFile(path.join(OUT_DIR, file), 'utf8')).replace(/^﻿/, ''));
+      }
     }
     return out;
   } finally {
     await browser.close();
   }
+}
+
+// ── The paired study (REQ-420; docs/design.md Phases 68, 69) ────────────────
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ONCE_SHARE = 0.2; // code holders who never come back for the second visit
+const MAX_ROUNDS = 12;
+/** Rounds of code holders until the admin page suggests no more codes (REQ-420.29). */
+async function runStudy({ db, admin }) {
+  const { createPair: pair } = await gql('mutation($i: PairInput!) { createPair(input: $i) { pairId groupIds } }', {
+    i: { name: `Simulated pair ${stamp}`, ...STUDY }, // no codeCount: the system gives it, as on the setup page (REQ-420.1)
+  }, admin);
+  const stateQuery = 'query($p: ID!) { pairCodes(pairId: $p) { stats { total paired waiting lapsed voided unused suggested progress } codes { code visits { status } } } }';
+  const state = async () => (await gql(stateQuery, { p: pair.pairId }, admin)).pairCodes;
+  const initialCodes = (await state()).stats.total;
+  console.log(`Pair ${pair.pairId}: ${initialCodes} codes at creation, given by the system`);
+  const holders = [];
+  const added = [];
+  let n = 0; // code holder number, for the persona
+  let last;
+  for (let round = 1; round <= MAX_ROUNDS; round++) {
+    const unused = (await state()).codes.filter((c) => c.visits.every((v) => v.status === 'not_started')).map((c) => c.code);
+    let next = 0;
+    await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
+      while (next < unused.length) holders.push(await codeHolder(++n, unused[next++], pair.groupIds));
+    }));
+    // Time passes: every code not paired has its first visit moved past the return window, so it lapses (REQ-420.26)
+    const unpaired = holders.filter((h) => h.visits.length < 2).map((h) => h.visits[0].sessionId);
+    const past = new Date(Date.now() - (RETURN_WINDOW_DAYS + 1) * DAY_MS);
+    await db.collection(SessionModel.collection.collectionName).updateMany({ _id: { $in: unpaired } }, { $set: { createdAt: past } });
+    await db.collection(SubmissionModel.collection.collectionName).updateMany({ sessionId: { $in: unpaired }, isCompleted: true }, { $set: { completedAt: past } });
+    last = await state();
+    console.log(`  round ${round}: ${unused.length} codes used → ${last.stats.paired} paired, ${last.stats.lapsed} lapsed, suggested ${last.stats.suggested}`);
+    if (!last.stats.suggested) break;
+    await gql('mutation($p: ID!, $n: Int!) { addCodes(pairId: $p, count: $n) }', { p: pair.pairId, n: last.stats.suggested }, admin); // REQ-420.29
+    added.push(last.stats.suggested);
+  }
+  return { pair, holders, added, initialCodes, stats: last.stats };
 }
 
 // ── Checks ───────────────────────────────────────────────────────────────────
@@ -195,17 +238,24 @@ function slope(xs, ys) {
 }
 const round = (x, d = 3) => Math.round(x * 10 ** d) / 10 ** d;
 
-async function runChecks({ db, groupId, truths, full, csv, ledger }) {
-  const subs = await db.collection(SubmissionModel.collection.collectionName).find({ participantId: { $regex: /^sim-/ } }).toArray();
-  const sessions = await db.collection(SessionModel.collection.collectionName).find({ groupId }).toArray();
-  const scenarios = await db.collection(ScenarioModel.collection.collectionName).find({ groupId }).toArray();
-  const group = await db.collection(SessionGroupModel.collection.collectionName).findOne({ _id: groupId });
+async function runChecks({ db, pair, holders, added, initialCodes, stats, files, labels }) {
+  const c = (Model) => db.collection(Model.collection.collectionName);
+  const sessions = await c(SessionModel).find({ groupId: { $in: pair.groupIds } }).toArray();
+  const subs = await c(SubmissionModel).find({ sessionId: { $in: sessions.map((x) => String(x._id)) } }).toArray();
+  const scenarios = await c(ScenarioModel).find({ groupId: { $in: pair.groupIds } }).toArray();
+  const groups = await c(SessionGroupModel).find({ _id: { $in: pair.groupIds } }).toArray();
+  const truths = holders.flatMap((h) => h.visits);
   const subById = new Map(subs.map((s) => [String(s._id), s]));
   const sessionById = new Map(sessions.map((s) => [String(s._id), s]));
+  const subOfSession = new Map(subs.map((s) => [String(s.sessionId), s]));
+  const poolOf = new Map(scenarios.map((x) => [String(x._id), x.poolIndex]));
+  const indexes = (session) => (session?.scenarioIds ?? []).map((id) => poolOf.get(String(id))).sort((a, b) => a - b).join(',');
   const completedTruths = truths.filter((t) => t.completed);
+  // Both sessions' research CSVs read as one (each session's page exports its own)
+  const csv = { header: files[labels[0].label].research.header, rows: labels.flatMap(({ label }) => files[label].research.rows) };
 
-  console.log('\nData checks');
-  check('D0', 'Every simulated participant has a submission in the DB', truths.length, truths.filter((t) => subById.has(t.submissionId)).length);
+  console.log('\nData checks (both sessions of the pair)');
+  check('D0', 'Every simulated visit has a submission in the DB', truths.length, truths.filter((t) => subById.has(t.submissionId)).length);
 
   const d1 = completedTruths.flatMap((t) => {
     const s = subById.get(t.submissionId);
@@ -239,12 +289,13 @@ async function runChecks({ db, groupId, truths, full, csv, ledger }) {
     const s = subById.get(t.submissionId);
     const bad = [];
     if (!s?.isCompleted) bad.push(`${t.participantId}: not completed`);
-    if (s?.registrationCode !== t.code || s?.email !== t.email) bad.push(`${t.participantId}: code/email`);
+    if (s?.registrationCode !== t.code) bad.push(`${t.participantId}: code '${s?.registrationCode}', entered at the start '${t.code}'`);
+    if (s?.email !== t.email) bad.push(`${t.participantId}: email`);
     if (!s?.consentedAt || s?.consentVersion !== 'sim' || !s?.deviceType) bad.push(`${t.participantId}: consent/device`);
     if (JSON.stringify(s?.questionnaire?.map(({ questionId, answer }) => ({ questionId, answer }))) !== JSON.stringify(t.questionnaire)) bad.push(`${t.participantId}: Q1–Q8`);
     return bad;
   });
-  check('D4', 'Stored Q1–Q8, registration code, email, consent and device equal what was sent', 'none', firstBad(d4));
+  check('D4', 'Stored Q1–Q8, email, consent and device equal what was sent; the code entered at the start is stored as XXXX-XXXX (REQ-420.32)', 'none', firstBad(d4));
 
   const d5 = completedTruths.flatMap((t) => {
     const s = subById.get(t.submissionId);
@@ -258,15 +309,16 @@ async function runChecks({ db, groupId, truths, full, csv, ledger }) {
   });
   check('D5', 'Every payout follows the payment rule and was the amount shown (REQ-408)', 'none', firstBad(d5));
 
-  // D6 — research CSV vs DB
+  // D6 — research CSVs vs DB
   const rowsBySub = new Map();
   for (const row of csv.rows) rowsBySub.set(row['Submission ID'], [...(rowsBySub.get(row['Submission ID']) ?? []), row]);
   const expectedRows = subs.reduce((n, s) => n + Math.max(1, s.results.length), 0);
-  check('D6', 'Research CSV: one row per stored answer (+1 per submission without answers)', expectedRows, csv.rows.filter((r) => subById.has(r['Submission ID'])).length);
+  check('D6', `Research CSVs (${labels.map((l) => l.label).join(' + ')}): one row per stored answer (+1 per submission without answers)`, expectedRows, csv.rows.filter((r) => subById.has(r['Submission ID'])).length);
   const d6 = [];
-  const required = ['Session ID', 'Participant ID', 'Scenario ID', 'Scenario Index', 'Edge States (JSON)', 'Cooperation Probability', 'Response Time (ms)', 'Answered At', 'Registration Code', 'Email', ...QUESTIONNAIRE.map((q) => q.id), 'Consented At', 'Consent Version', 'Device Type', 'Submission Completed At'];
-  for (const col of required) if (!csv.header.includes(col)) d6.push(`missing column ${col}`);
+  const required = ['Session ID', 'Participant ID', 'Scenario ID', 'Scenario Index', 'Edge States (JSON)', 'Cooperation Probability', 'Response Time (ms)', 'Answered At', 'Registration Code', 'Email', ...QUESTIONNAIRE.map((q) => q.id), 'Consented At', 'Consent Version', 'Device Type', 'Submission Completed At', 'Visit', 'Visit Started At', 'Pool Index'];
+  for (const { label } of labels) for (const col of required) if (!files[label].research.header.includes(col)) d6.push(`${label}: missing column ${col}`);
   for (const s of subs) {
+    const session = sessionById.get(String(s.sessionId));
     for (const r of s.results) {
       const row = rowsBySub.get(String(s._id))?.find((x) => x['Scenario ID'] === r.scenarioId);
       if (!row) { d6.push(`${s.participantId}/${r.scenarioId}: no row`); continue; }
@@ -274,6 +326,10 @@ async function runChecks({ db, groupId, truths, full, csv, ledger }) {
       if (Number(row['Response Time (ms)']) !== r.responseTime || row['Response Time (ms)'] === '') d6.push(`${s.participantId}: RT '${row['Response Time (ms)']}' ≠ ${r.responseTime}`);
       if (row['Answered At'] !== r.answeredAt?.toISOString()) d6.push(`${s.participantId}: Answered At '${row['Answered At']}' is not the ISO time ${r.answeredAt?.toISOString()} (BUG-017)`);
       if (row['Submission Completed'] !== String(Boolean(s.isCompleted))) d6.push(`${s.participantId}: completed flag`);
+      // REQ-420.36
+      if (row.Visit !== String(session?.metadata.visit) || row['Visit Started At'] !== session?.createdAt.toISOString() || row['Pool Index'] !== String(poolOf.get(r.scenarioId))) {
+        d6.push(`${s.participantId}/${r.scenarioId}: visit ${row.Visit}, started ${row['Visit Started At']}, pool ${row['Pool Index']}`);
+      }
       if (s.isCompleted) {
         if (row['Registration Code'] !== s.registrationCode) d6.push(`${s.participantId}: code '${row['Registration Code']}'`);
         for (const q of QUESTIONNAIRE) if (row[q.id] !== s.questionnaire?.find((a) => a.questionId === q.id)?.answer) d6.push(`${s.participantId}: ${q.id}`);
@@ -281,56 +337,97 @@ async function runChecks({ db, groupId, truths, full, csv, ledger }) {
       }
     }
   }
-  check('D6', 'Research CSV cells match the DB; required columns filled for completed submissions', 'none', firstBad(d6));
+  check('D6', 'Research CSV cells match the DB (incl. Visit, Visit Started At, Pool Index, REQ-420.36); required columns filled for completed submissions', 'none', firstBad(d6));
   // REQ-362 (2026-11-19): the research CSV carries the email next to the registration code
-  const wrongEmail = completedTruths.filter((t) => (rowsBySub.get(t.submissionId) ?? []).some((row) => row['Email'] !== t.email)).map((t) => t.participantId);
+  const wrongEmail = completedTruths.filter((t) => (rowsBySub.get(t.submissionId) ?? []).some((row) => row.Email !== t.email)).map((t) => t.participantId);
   check('D6', 'Research CSV Email column equals the email sent (REQ-362)', 'none', firstBad(wrongEmail));
 
-  // D7 — payment ledger
-  const payable = subs.filter((s) => s.isCompleted && !s.isInvalid);
-  const ledgerIds = ledger.rows.map((r) => r['Submission ID']).sort();
-  check('D7', 'Payment ledger = completed, valid submissions (no drop-outs, no duplicates)', JSON.stringify(payable.map((s) => String(s._id)).sort()), JSON.stringify(ledgerIds));
-  check('D7', 'Ledger total = Σ stored payouts (NTD)', payable.reduce((a, s) => a + s.payoutNtd, 0), ledger.rows.reduce((a, r) => a + Number(r['Total Payout (NTD)'] || 0), 0));
+  // D7 — each session's payment ledger
+  for (const { groupId, label } of labels) {
+    const ledger = files[label].payments;
+    const payable = subs.filter((s) => sessionById.get(String(s.sessionId))?.groupId === groupId && s.isCompleted && !s.isInvalid);
+    check('D7', `Ledger ${label} = completed, valid submissions (no drop-outs, no duplicates)`, JSON.stringify(payable.map((s) => String(s._id)).sort()), JSON.stringify(ledger.rows.map((r) => r['Submission ID']).sort()));
+    check('D7', `Ledger ${label} total = Σ stored payouts (NTD)`, payable.reduce((a, s) => a + s.payoutNtd, 0), ledger.rows.reduce((a, r) => a + Number(r['Total Payout (NTD)'] || 0), 0));
+    const bad = ledger.rows.filter((r) => {
+      const session = sessionById.get(String(subById.get(r['Submission ID'])?.sessionId));
+      return r.Visit !== String(session?.metadata.visit) || r['Pool Indexes'].split(';').map(Number).sort((a, b) => a - b).join(',') !== indexes(session);
+    }).map((r) => r['Submission ID']);
+    check('D7', `Ledger ${label}: Visit and Pool Indexes match the DB on all ${ledger.rows.length} rows (REQ-420.36)`, 'none', firstBad(bad));
+  }
 
-  // D8 — design coverage
-  check('D8', 'Recruitment stopped because the group was full (GROUP_FULL)', true, full);
-  check('D8', 'Group marked completed (REQ-309)', 'completed', group?.status);
-  const completedAnswers = new Map();
-  for (const s of subs.filter((x) => x.isCompleted)) for (const r of s.results) completedAnswers.set(r.scenarioId, (completedAnswers.get(r.scenarioId) ?? 0) + 1);
-  const under = scenarios.filter((sc) => (completedAnswers.get(String(sc._id)) ?? 0) < sc.targetSize)
-    .map((sc) => `${sc.activeEdgeIds.join('+')} #${sc.scenarioIndex}: ${completedAnswers.get(String(sc._id)) ?? 0}/${sc.targetSize} completed (responseCount ${sc.responseCount})`);
-  check('D8', `Every scenario has ≥ target answers from completed submissions (${under.length}/${scenarios.length} short)`, 'none', firstBad(under));
+  // D8 — design coverage, counted per session in completed answers (REQ-420.24)
+  const byCode = new Map();
+  for (const x of sessions) byCode.set(x.metadata.code, [...(byCode.get(x.metadata.code) ?? []), x]);
+  const paired = [...byCode.values()].filter((list) => list.length === 2 && list.every((x) => subOfSession.get(String(x._id))?.isCompleted));
+  const perIndex = new Array(groups[0].totalScenarios).fill(0); // paired people, for the observations
+  for (const list of paired) for (const id of list[0].scenarioIds) perIndex[poolOf.get(String(id))]++;
+  // per session (in the pair's order, as stats.progress): completed, valid answers per pool position
+  const donePerSession = pair.groupIds.map((groupId) => {
+    const counts = new Array(groups[0].totalScenarios).fill(0);
+    for (const x of sessions) {
+      const sub = subOfSession.get(String(x._id));
+      if (x.groupId === groupId && sub?.isCompleted && !sub.isInvalid) for (const id of x.scenarioIds) counts[poolOf.get(String(id))]++;
+    }
+    return counts;
+  });
+  const under = donePerSession.flatMap((counts, g) => counts.map((k, i) => [i, k]).filter(([, k]) => k < STUDY.targetSizePerScenario).map(([i, k]) => `${labels[g].label} #${i}: ${k}/${STUDY.targetSizePerScenario}`));
+  check('D8', 'The admin page stopped suggesting codes (REQ-420.29)', 0, stats.suggested);
+  check('D8', `Every scenario has ≥ target completed answers in each session (${under.length}/${perIndex.length * 2} short) (REQ-420.24, .27)`, 'none', firstBad(under));
+  check('D8', 'Both sessions at 100% and completed (REQ-420.37)', true, stats.progress.every((p) => p === 100) && groups.every((x) => x.status === 'completed'));
 
-  // A1/A2 — analysis from the CSV alone
-  console.log('\nAnalysis checks (CSV only)');
-  const done = csv.rows.filter((r) => r['Submission Completed'] === 'true' && r['Valid'] === 'true' && r['Cooperation Probability'] !== '');
+  console.log('\nPaired checks');
+  const p1 = paired.filter(([a, b]) => indexes(a) !== indexes(b)).map(([a]) => a.metadata.code);
+  check('P1', 'Each paired code saw the same scenarios (pool positions) in both sessions (REQ-420.23)', 'none', firstBad(p1));
+  const returning = holders.filter((h) => h.visits.length === 2);
+  check('P2', 'Panel: paired / lapsed = what the code holders did (REQ-420.29)', `${returning.length}/${holders.length - returning.length}`, `${stats.paired}/${stats.lapsed}`);
+  const progressDb = donePerSession.map((counts) => (counts.reduce((sum, k) => sum + Math.min(STUDY.targetSizePerScenario, k), 0) * 100) / (counts.length * STUDY.targetSizePerScenario));
+  check('P4', 'Panel: progress per session = the completed answers in the DB (REQ-420.37)', progressDb.join('/'), stats.progress.join('/'));
+  const onceOnly = holders.filter((h) => h.visits.length === 1 && subOfSession.get(String(h.visits[0].sessionId))?.isCompleted);
+  const p4 = onceOnly.filter((h) => {
+    const x = sessionById.get(String(h.visits[0].sessionId));
+    const counts = donePerSession[pair.groupIds.indexOf(x.groupId)];
+    return x.scenarioIds.some((id) => counts[poolOf.get(String(id))] < 1);
+  }).map((h) => h.code);
+  check('P4', `A code that came once counts in the session it completed (${onceOnly.length} such codes) (REQ-420.24, .27)`, 'none', firstBad(p4));
+  const p3 = returning.filter((h) => {
+    const list = byCode.get(normalizeCode(h.code)) ?? [];
+    return list.length !== 2 || h.visits.some((t) => sessionById.get(t.sessionId)?.metadata.visit !== t.visit);
+  }).map((h) => h.code);
+  check('P3', 'Returning holders: one visit-1 and one visit-2 session each, numbered in the order taken, whichever session came first (REQ-420.13)', 'none', firstBad(p3));
+
+  // A1/A2 — analysis from the CSVs alone
+  console.log('\nAnalysis checks (CSVs only)');
+  const done = csv.rows.filter((r) => r['Submission Completed'] === 'true' && r.Valid === 'true' && r['Cooperation Probability'] !== '');
   const xs = done.map((r) => giveShare(JSON.parse(r['Edge States (JSON)'] || '{}')));
   const ys = done.map((r) => Number(r['Cooperation Probability']));
-  const condRows = completedTruths.filter((t) => ['conditional', 'retrier'].includes(t.persona)).reduce((n, t) => n + t.answers.length, 0);
-  const expectedSlope = PLANTED_SLOPE * condRows / completedTruths.reduce((n, t) => n + t.answers.length, 0);
+  const condRows = completedTruths.filter((t) => ['conditional', 'retrier'].includes(t.persona)).reduce((k, t) => k + t.answers.length, 0);
+  const expectedSlope = PLANTED_SLOPE * condRows / completedTruths.reduce((k, t) => k + t.answers.length, 0);
   const got = slope(xs, ys);
   check('A1', `Planted effect recovered: slope of p on 給予 share = ${round(expectedSlope)} ± 0.1`, round(expectedSlope), round(got), Math.abs(got - expectedSlope) <= 0.1);
 
+  // Per visit: each visit is its own device, so its own Participant ID
   const flagged = { straightliner: [], speeder: [] };
-  for (const [subId, rows] of rowsBySub) {
+  for (const rows of rowsBySub.values()) {
     const r = rows.filter((x) => x['Submission Completed'] === 'true' && x['Cooperation Probability'] !== '');
     if (!r.length) continue;
     const pid = r[0]['Participant ID'];
     if (r.length >= 3 && sd(r.map((x) => Number(x['Cooperation Probability']))) === 0) flagged.straightliner.push(pid);
     if (median(r.map((x) => Number(x['Response Time (ms)']))) < 2000) flagged.speeder.push(pid);
-    void subId;
   }
   for (const kind of ['straightliner', 'speeder']) {
     const planted = completedTruths.filter((t) => t.persona === kind).map((t) => t.participantId).sort();
-    check('A2', `${kind}s found from the CSV = planted (${planted.length})`, JSON.stringify(planted), JSON.stringify(flagged[kind].sort()));
+    check('A2', `${kind} visits found from the CSVs = planted (${planted.length})`, JSON.stringify(planted), JSON.stringify(flagged[kind].sort()));
   }
 
   console.log('\nObservations');
   const counts = scenarios.map((sc) => sc.responseCount);
-  observe('Participants', `${truths.length} started, ${completedTruths.length} completed, ${truths.length - completedTruths.length} dropped out`);
-  observe('Personas', Object.fromEntries(PERSONAS.map((p) => [p.name, truths.filter((t) => t.persona === p.name).length])));
-  observe('Answers per scenario (responseCount) min / median / max', `${Math.min(...counts)} / ${median(counts)} / ${Math.max(...counts)} (target ${STUDY.targetSizePerScenario}, ${scenarios.length} scenarios)`);
-  observe('Answers above target (oversampling)', counts.reduce((a, c) => a + Math.max(0, c - STUDY.targetSizePerScenario), 0));
+  const payable = subs.filter((s) => s.isCompleted && !s.isInvalid);
+  observe('Code holders', `${holders.length}: ${returning.length} paired, ${holders.filter((h) => h.once).length} came once, ${holders.filter((h) => h.dropout).length} dropped out — ${truths.length} visits, ${completedTruths.length} completed`);
+  observe('Personas (per holder)', Object.fromEntries(PERSONAS.map((p) => [p.name, holders.filter((h) => h.persona === p.name).length])));
+  observe('Codes', `${initialCodes} at creation (given by the system: ⌈${groups[0].totalScenarios} × ${STUDY.targetSizePerScenario} ÷ ${STUDY.scenariosPerSession}⌉) + ${added.join(' + ') || '0'} added = ${stats.total}`);
+  observe('Paired people per scenario min / median / max', `${Math.min(...perIndex)} / ${median(perIndex)} / ${Math.max(...perIndex)} (target ${STUDY.targetSizePerScenario}); progress ${stats.progress.map((p) => round(p, 1)).join('% / ')}%`);
+  observe('Answers per scenario and session (responseCount) min / median / max', `${Math.min(...counts)} / ${median(counts)} / ${Math.max(...counts)} (${scenarios.length} scenarios in 2 sessions)`);
+  observe('Answers above target (oversampling)', counts.reduce((a, k) => a + Math.max(0, k - STUDY.targetSizePerScenario), 0));
   const byShare = {};
   xs.forEach((x, i) => { (byShare[round(x, 2)] ??= []).push(ys[i]); });
   observe('Mean p by 給予 share (completed rows)', Object.fromEntries(Object.entries(byShare).sort().map(([k, v]) => [k, `${round(v.reduce((a, b) => a + b, 0) / v.length, 2)} (n=${v.length})`])));
@@ -344,13 +441,13 @@ async function writeReport(meta) {
   const lines = [
     `# Simulated pilot data check (NFR-9) — ${failed.length ? `FAILED (${failed.length})` : 'PASSED'}`,
     '',
-    `Run ${stamp} · seed ${env('SIM_SEED', 1)} · study ${JSON.stringify(STUDY)} · concurrency ${CONCURRENCY} · group ${meta.groupId}`,
+    `Run ${stamp} · seed ${env('SIM_SEED', 1)} · paired study ${JSON.stringify(STUDY)} · concurrency ${CONCURRENCY} · pair ${meta.pairId} · ${meta.labels.map((l) => `${l.label} ${l.groupId}`).join(', ')}`,
     '',
     '| Check | Result | What | Expected | Actual |',
     '|---|---|---|---|---|',
     ...results.map((r) => `| ${r.id} | ${r.note ? 'ℹ' : r.pass ? '✓' : '✗'} | ${cell(r.label)} | ${cell(r.expected)} | ${cell(r.actual)} |`),
     '',
-    'Files: `research.csv` and `payments.csv` (exported from the admin page), `ground-truth.json` (what each participant sent), `server.log`.',
+    `Files: ${meta.labels.map((l) => `\`research-${l.label}.csv\`, \`payments-${l.label}.csv\``).join(', ')} (exported from each session's admin page), \`ground-truth.json\` (what each visit sent, with its code and persona), \`server.log\`.`,
   ];
   await fs.writeFile(path.join(OUT_DIR, 'report.md'), lines.join('\n') + '\n');
   return failed.length === 0;
@@ -382,19 +479,20 @@ async function main() {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: ADMIN_PASSWORD }),
     })).json();
     const admin = { Authorization: `Bearer ${token}` };
-    const { createMixedGroup: g } = await gql(
-      'mutation($i: GroupConfigInput!, $n: String!) { createMixedGroup(input: $i, name: $n) { groupId totalScenarios estimatedSessions } }',
-      { i: { ...STUDY, sampleSize: STUDY.targetSizePerScenario }, n: `Simulated pilot ${stamp}` }, admin);
-    console.log(`Group ${g.groupId}: ${g.totalScenarios} scenarios, ~${g.estimatedSessions} participants needed`);
 
     const t0 = Date.now();
-    const { truths, full } = await recruit(g.groupId);
-    console.log(`Recruited ${truths.length} simulated participants in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-    await fs.writeFile(path.join(OUT_DIR, 'ground-truth.json'), JSON.stringify(truths, null, 2));
+    const study = await runStudy({ db: conn.db, admin });
+    console.log(`Simulated ${study.holders.length} code holders in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    await fs.writeFile(path.join(OUT_DIR, 'ground-truth.json'), JSON.stringify(study.holders.flatMap((h) => h.visits), null, 2));
 
-    const files = await exportCsvs(g.groupId, token);
-    await runChecks({ db: conn.db, groupId: g.groupId, truths, full, csv: files['research.csv'], ledger: files['payments.csv'] });
-    passed = await writeReport({ groupId: g.groupId });
+    const groups = await conn.db.collection(SessionGroupModel.collection.collectionName).find({ _id: { $in: study.pair.groupIds } }).toArray();
+    const labels = study.pair.groupIds.map((groupId) => {
+      const g = groups.find((x) => x._id === groupId);
+      return { groupId, label: pairLabel(g.config.focalNode, g.config.opponentNode) };
+    });
+    const files = await exportCsvs(labels, token);
+    await runChecks({ db: conn.db, ...study, files, labels });
+    passed = await writeReport({ pairId: study.pair.pairId, labels });
   } finally {
     server.kill();
     await conn.close();

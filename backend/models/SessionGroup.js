@@ -32,6 +32,9 @@ const sessionGroupSchema = new mongoose.Schema(
 
     // REQ-309: completed once every scenario reached targetSizePerScenario (recomputed by refreshGroupStatus)
     status: { type: String, enum: ['active', 'completed'], default: 'active' },
+
+    // REQ-420: the Pair this session belongs to; null = single session, every current behaviour
+    pairId: { type: String, required: false, default: null },
   },
   {
     timestamps: true,

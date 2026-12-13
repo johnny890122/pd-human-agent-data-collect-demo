@@ -1,8 +1,9 @@
-// Full-flow end-to-end test with a review report (NFR-8, NFR-8.1; docs/design.md Phases 44, 46).
-// Admin launches a Mixed Mode group → participant A completes the survey from the invite link →
-// participant B stops halfway → admin exports the payment ledger. Proves that the amount shown
-// on the debrief = Submission.payoutNtd = the ledger's Total Payout. Then runs the edge cases
-// EC-1…EC-15 (leave and return, attend twice, another device, full group, guards, delete, …).
+// Full-flow end-to-end test with a review report (NFR-8, NFR-8.1; docs/design.md Phases 44, 46, 69).
+// Admin creates a 國民黨 pair (國國 + 國民) → participant A enters a code on the 國國 link and completes
+// the survey → participant B stops halfway → A comes back for the 國民 session on two other devices →
+// admin exports the payment ledger. Proves that the amount shown on the debrief = Submission.payoutNtd
+// = the ledger's Total Payout. Then runs the edge cases (leave and return, codes, another device,
+// an invalid visit, guards, delete, …; EC-9, EC-14 and EC-19 are retired).
 // Usage: npm run test:e2e   (builds dist/ first)
 // Output: test-results/e2e/<timestamp>/ — shots/, report.html, report.pdf, payments*.csv, server.log
 import { spawn, execFileSync } from 'node:child_process';
@@ -19,6 +20,8 @@ import { QUESTIONNAIRE } from '../../utils/questionnaire.js';
 import { SessionModel } from '../../backend/models/Session.js';
 import { ScenarioModel } from '../../backend/models/Scenario.js';
 import { SubmissionModel } from '../../backend/models/Submission.js';
+import { PairModel, CodeModel, CodeAttemptModel } from '../../backend/models/Pair.js';
+import { CODE_ALPHABET, CODE_CONTACT, CODE_MESSAGES, formatCode, normalizeCode, pairLabel } from '../../utils/pairCodes.js';
 import {
   POINT_TO_NTD, PARTICIPATION_FEE_NTD, MIN_TOTAL_NTD, MAX_TOTAL_NTD, payoffPoints, totalPayoutNtd,
 } from '../../utils/payment.js';
@@ -48,16 +51,20 @@ const TURNSTILE_STUB = `window.turnstile = {
   render(el, opts) { setTimeout(() => { opts.callback('e2e-token'); window.__e2eTurnstileToken = true; }, 50); return 'e2e-widget'; },
   reset() {}, remove() {},
 };`;
-const STUDY = { maxK: 1, scenariosPerSession: 5, targetSizePerScenario: 1, focalNode: 'KMT1', opponentNode: 'DPP4', expectedScenarios: 18 };
-const GROUP_NAME = 'E2E full flow';
-// `answers`: index of the option picked for Q1–Q8 (REQ-416)
-const A = { code: 'E2E001', email: 'e2e-a@example.com', sliders: [70, 30, 90, 10, 50], answers: [0, 1, 0, 1, 1, 0, 1, 0] };
+// A paired study (REQ-420): 國民黨 participants, sessions 國國 + 國民 (REQ-420.38: the only setup offered)
+// codes: given by the system (REQ-420.1) = estimated participants ⌈18 scenarios × target 2 ÷ 5⌉ = 8
+const STUDY = { party: 'KMT', maxK: 1, scenariosPerSession: 5, targetSizePerScenario: 2, codes: 8, expectedScenarios: 18 };
+/** What the system gives a pair of this study's size (REQ-420.1). */
+const systemCodes = (target) => Math.ceil((STUDY.expectedScenarios * target) / STUDY.scenariosPerSession);
+const PAIR_NAME = 'E2E paired';
+// `answers`: index of the option picked for Q1–Q8 (REQ-416). Codes come from the codes CSV at run time:
+// A = codes[0], B = codes[1], C = codes[2]; codes[3] is tried on C's device, codes[4] starts the no-consent API call.
+const A = { email: 'e2e-a@example.com', sliders: [70, 30, 90, 10, 50], answers: [0, 1, 0, 1, 1, 0, 1, 0], visit2: [55, 45, 65, 35, 75] };
 const B = { sliders: [60, 40] };
-const C = { code: 'E2E003', email: 'e2e-c@example.com', sliders: [60, 40, 80, 25, 55], reanswer: 20, answers: [1, 1, 1, 1, 0, 0, 0, 0] };
+const C = { email: 'e2e-c@example.com', sliders: [60, 40, 80, 25, 55], reanswer: 20, answers: [1, 1, 1, 1, 0, 0, 0, 0] };
 // REQ-416: stored as the option text the participant clicked
 const expectedAnswers = (picks) => QUESTIONNAIRE.map((q, i) => ({ questionId: q.id, answer: q.options[picks[i]] }));
 const CONSENT = { consentedAt: new Date().toISOString(), version: 'e2e-api' };
-const D = { participantId: 'e2e-device-2', email: 'e2e-a-phone@example.com' };
 // A browser context is one device; FingerprintJS hashes timezone and language among others
 const DEVICES = {
   A: { timezoneId: 'Asia/Taipei', locale: 'zh-TW' },
@@ -65,10 +72,13 @@ const DEVICES = {
   C: { timezoneId: 'Europe/Berlin', locale: 'de-DE' },
   E: { timezoneId: 'Australia/Sydney', locale: 'en-AU' },
   X: { timezoneId: 'Asia/Singapore', locale: 'en-SG' },
+  // A's second and third devices for the 國民 visit (EC-17)
+  P2: { timezoneId: 'Europe/London', locale: 'en-GB' },
+  P3: { timezoneId: 'America/Los_Angeles', locale: 'es-US' },
+  P4: { timezoneId: 'Pacific/Auckland', locale: 'en-NZ' }, // the 民進黨 pair's participant
   // Own timezone: on a phone the fingerprint ignores the user agent, so sharing A's would make it "A again"
   firefox: { timezoneId: 'Asia/Tokyo', locale: 'zh-TW', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.0; rv:128.0) Gecko/20100101 Firefox/128.0' },
 };
-const FULL_MSG = '無法參與實驗';
 
 // Phone run (NFR-8.3): E2E_DEVICE=mobile puts every participant on an emulated phone
 const MOBILE = process.env.E2E_DEVICE === 'mobile';
@@ -81,33 +91,43 @@ if (MOBILE) DEVICES.firefox.userAgent = 'Mozilla/5.0 (Android 14; Mobile; rv:128
 // The edge-case catalogue (requirements.md NFR-8.1)
 const EDGE_CASES = [
   ['EC-1', 'Wrong quiz answers first', 'Hint shown; cannot continue until retried correctly'],
-  ['EC-2', 'Empty code / malformed email', '下一步 disabled; email error, 送出 disabled (REQ-403)'],
+  ['EC-2', 'Malformed email', 'Email error, 送出 disabled (REQ-403)'],
   ['EC-3', 'Leaves during the intro', 'No session or submission created (REQ-307)'],
   ['EC-4', 'Refresh mid-scenario before confirming', 'Same scenario again; unconfirmed answer not saved (REQ-404)'],
-  ['EC-5', 'Closes the tab, returns via the invite link', 'Resumes at the next unanswered scenario, same session/submission (REQ-313, REQ-404)'],
+  ['EC-5', 'Closes the tab, returns via the invite link', 'Resumes at the next unanswered scenario without the welcome page, same session/submission (REQ-313, REQ-404, REQ-420.15)'],
   ['EC-6', 'Browser Back to a confirmed scenario', 'Stays on the next unanswered scenario with the 「已確認的答案無法修改。」 toast; answer unchanged; API change rejected (REQ-402.4)'],
-  ['EC-7', 'Returns after completing (same device)', `「${FULL_MSG}」 on arrival; nothing created or changed (REQ-313, REQ-405)`],
-  ['EC-8', 'Same person, another device, same code', 'Observation: accepted and listed twice; invalidating removes it from the ledger (REQ-350)'],
-  ['EC-9', 'Every scenario reached its target', `Group completed (REQ-309); new visitor sees 「${FULL_MSG}」 on arrival, no session; API start refused (REQ-405.1)`],
-  ['EC-10', 'Non-Chrome browser', '開始實驗 disabled with the Chrome notice (REQ-415)'],
-  ['EC-11', 'Invite link to an unknown group', '「找不到此實驗」 on arrival, no 開始實驗, no session (REQ-405.2)'],
-  ['EC-12', 'Direct API misuse', 'Out-of-range answer, no or forged Turnstile cookie, no admin login, editing or re-completing a completed submission, completing without the questionnaire, starting without consent all rejected (REQ-402, REQ-100, REQ-102.1, REQ-408.8, REQ-402.4, REQ-416, REQ-417)'],
+  ['EC-7', 'Returns after completing (same device)', 'The welcome page; the code gets 「您已參與本實驗」; nothing created or changed (REQ-420.11)'],
+  ['EC-8', 'Same person, another device, same code, after completing', '「您已參與本實驗」; the server refuses the start (CODE_REJECTED:DONE); nothing created (REQ-420.11, REQ-420.14)'],
+  ['EC-10', 'Non-Chrome browser', '繼續 disabled with the Chrome notice (REQ-415)'],
+  ['EC-11', 'Invite link to an unknown group', '「找不到此實驗」 on arrival, no start button, no session (REQ-405.2)'],
+  ['EC-12', 'Direct API misuse', 'Out-of-range answer, no or forged Turnstile cookie, a paired start without a code or with an unknown code, no admin login, editing or re-completing a completed submission, completing without the questionnaire, starting without consent all rejected (REQ-402, REQ-100, REQ-102.1, REQ-420.14, REQ-408.8, REQ-402.4, REQ-416, REQ-417)'],
   ['EC-13', 'No participant completed yet', 'Export Payments disabled (REQ-408.7)'],
-  ['EC-14', 'Same device, another group\'s invite link', `「${FULL_MSG}」 on arrival; nothing created; API start refused (REQ-313.1)`],
-  ['EC-15', 'Admin deletes a session (list and session page)', 'Refused without a valid admin login; Cancel changes nothing; on confirm the session and all its data are gone, others stay, the device can take part again (REQ-304.1)'],
+  ['EC-15', 'Admin deletes a paired session (list and session page)', 'Refused without a valid admin login; Cancel changes nothing; the confirmation names both sessions; on confirm the pair and all its data are gone, other pairs stay (REQ-304.1, REQ-420.4)'],
+  ['EC-16', 'Wrong registration code', '「代碼不正確…」, cannot continue; the attempt is logged for the admin (REQ-420.11, REQ-420.19)'],
+  ['EC-17', 'Second visit on another device, leaves halfway, resumes on a third', 'Same scenarios as visit 1, reshuffled; the third device continues at the next scenario with no intro, same session and submission (REQ-420.15, REQ-420.23)'],
+  ['EC-18', 'Same device, another code in the same session', '「此代碼無法再參與」 (status DEVICE_USED); nothing created (REQ-420.17)'],
+  ['EC-20', 'The code\'s other session is still in progress', '「請先用原連結完成實驗」, cannot continue; nothing created (REQ-420.11, REQ-420.13)'],
+  ['EC-21', 'A code of the other party\'s pair', '「代碼不正確…」, the same message as an unknown code (REQ-420.12)'],
+  ['EC-22', 'Admin marks a completed visit invalid', 'Gone from the payment ledger; its code gets 「此代碼無法再參與」 (status VOIDED) in the other session (REQ-408.7, REQ-420.8)'],
+  ['EC-23', 'Every code holder takes only one session of a pair', 'That session reaches 100% and is completed on its own, the other stays at 0% and active; progress is capped per scenario; the panel and the session list show both; the completed session still takes a new code (REQ-420.3, .18, .24, .37)'],
+  ['EC-24', 'The code holders never come back: the return window passes', 'Lapsed; the session they completed still counts; the panel suggests the codes the other session needs; a lapsed code may still return; a replacement gets only scenarios still short (REQ-420.22, .24, .26–.29). Local runs only'],
+  ['EC-25', 'A visit of a code that completed both sessions is marked invalid', 'The code is voided; its other, valid visit still counts; the voided visit\'s session goes back to active and the next first visit gets every scenario that became short (REQ-420.8, .22, .27, .37)'],
 ];
 
 // The report's roadmap (NFR-8.2): journey stage → happy-path step → edge cases
 const ROADMAP = [
-  ['Admin sets up the study', 'admin', []],
-  ['Participant opens the invite link', 'participantA', ['EC-9', 'EC-10', 'EC-11']],
+  ['Admin sets up the pair', 'admin', []],
+  ['Invite link and registration code', 'participantA', ['EC-16', 'EC-21', 'EC-10', 'EC-11']],
   ['Intro, quiz, Turnstile', 'participantA', ['EC-1', 'EC-3']],
   ['Scenarios', 'participantA', ['EC-4', 'EC-5', 'EC-6']],
   ['Outro: debrief, questionnaire, email', 'participantA', ['EC-2']],
-  ['Coming back later', null, ['EC-7', 'EC-8', 'EC-14']],
-  ['Payment ledger', 'ledger', ['EC-13']],
+  ['Second visit (the other session)', 'secondVisit', ['EC-17', 'EC-20']],
+  ['Coming back later', null, ['EC-7', 'EC-8', 'EC-18']],
+  ['Payment ledger and codes panel', 'ledger', ['EC-13', 'EC-22']],
+  ['The 民進黨 pair', 'dppPair', []],
   ['Behind the UI (direct API)', null, ['EC-12']],
-  ['Removing a session', null, ['EC-15']],
+  ['Removing a pair', null, ['EC-15']],
+  ['Each session collects its own target', null, ['EC-23', 'EC-25', 'EC-24']],
 ];
 {
   const placed = ROADMAP.flatMap(([, , ids]) => ids);
@@ -231,10 +251,12 @@ async function click(locator, timeout = 15_000) {
 }
 const button = (page, name) => page.getByRole('button', { name }).first();
 
-/** Welcome page: tick the consent box (REQ-417), then 開始實驗. */
-async function startStudy(page) {
+/** Paired welcome page: enter the code, tick the consent box (REQ-417), then 繼續. Returns the code status. */
+async function startStudy(page, code) {
+  const status = await enterCode(page, code);
   await page.getByLabel('我已閱讀並同意參與本研究').check();
-  await click(button(page, '開始實驗'));
+  await click(button(page, '繼續'));
+  return status;
 }
 
 // The graph legend also draws a sample "?" that never goes away, so stop once a click reveals nothing
@@ -266,7 +288,6 @@ async function setSlider(page, value) {
 const bodyText = (page) => page.locator('body').innerText();
 const amountAfter = (text, label) => Number(text.match(new RegExp(`${label}\\s*新台幣\\s*(\\d+)\\s*元`))?.[1] ?? NaN);
 const pathOf = (page) => new URL(page.url()).pathname;
-const firstLines = async (page) => (await bodyText(page)).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3).join(' / ');
 
 /**
  * Walk the intro from step 0. `stopAt` leaves on that step (after its screenshot);
@@ -379,13 +400,8 @@ async function answerQuestionnaire(page, picks, { prefix, record = false, full =
   await page.waitForURL(/\/survey\/outro\/4\b/);
 }
 
-/** Outro steps 1–5 with a code, questionnaire answers and email; returns the debrief total. */
-async function finishOutro(page, { code, email, answers, prefix, record }) {
-  await page.waitForURL(/\/survey\/outro\/1\b/);
-  await settle(page);
-  await page.locator('input[placeholder="請輸入代碼"]').fill(code);
-  if (record) await shot(page, `${prefix}-outro-code`, `Outro 1: registration code ${code}`);
-  await click(button(page, '下一步'));
+/** Outro steps 2–5 (a paired session has no code step, REQ-420.32): debrief, questionnaire, email; returns the debrief total. */
+async function finishOutro(page, { email, answers, prefix, record }) {
   await page.waitForURL(/\/survey\/outro\/2\b/);
   await page.getByText('合計').first().waitFor({ timeout: 30_000 });
   await settle(page);
@@ -401,31 +417,39 @@ async function finishOutro(page, { code, email, answers, prefix, record }) {
   return z;
 }
 
-/**
- * Open an invite link as a participant who should be turned away. Records whether the
- * 「無法參與實驗」 gate shows on arrival; if not, walks to 進入測驗 to record what happens instead.
- */
-async function expectTurnedAway(context, url, prefix, label) {
-  const page = await openPage(context, url);
-  const arrivedGate = (await bodyText(page)).includes(FULL_MSG);
-  check(`${label}: 「${FULL_MSG}」 shown on arrival`, true, arrivedGate);
-  await shot(page, `${prefix}-arrival`, `${label} — on arrival: ${await firstLines(page)}`);
-  if (arrivedGate) return { page, outcome: 'gate' };
-  observe('Shown instead on arrival', `${pathOf(page)} — ${await firstLines(page)}`);
-  if (!(await button(page, '開始實驗').isVisible())) return { page, outcome: 'no start button' };
-  await startStudy(page);
-  await intro(page);
-  const outcome = await enterSurvey(page);
-  observe('After the full intro, 進入測驗 leads to', outcome);
-  await settle(page);
-  await shot(page, `${prefix}-after-intro`, `${label} — after the intro and 進入測驗: ${outcome}`);
-  return { page, outcome };
+/** Paired welcome page (REQ-420.9): type a code, press 驗證代碼, return the status message. */
+async function enterCode(page, code) {
+  await page.locator('#pair-code').fill(code);
+  await click(button(page, '驗證代碼'), REMOTE ? 120_000 : 15_000); // enabled once the bot check has a token
+  const status = page.locator('[role="status"]', { hasText: CODE_CONTACT });
+  await status.waitFor({ timeout: 15_000 });
+  return (await status.innerText()).split('\n')[0].trim();
 }
+/** The status behind the last message: VOIDED and DEVICE_USED read the same (REQ-420.11). */
+const codeStatusOf = (page) => page.locator('[role="status"]').getAttribute('data-code-status');
+/** REQ-420.42 from the DB: the pair's refused entries from a device the code was used on, or entering the code. */
+async function linkedInDb(code) {
+  const c = normalizeCode(code);
+  const groupIds = [run.groupId, run.otherGroupId];
+  const devices = new Set((await col(SessionModel).find({ groupId: { $in: groupIds }, 'metadata.code': c }).toArray()).flatMap((x) => x.metadata.deviceIds ?? []));
+  return (await col(CodeAttemptModel).find({ groupId: { $in: groupIds } }).toArray()).filter((a) => devices.has(a.participantId) || normalizeCode(a.codeEntered) === c);
+}
+/** 「INVALID×2; DONE×1」 → sorted entries, so the order does not matter. */
+const reasonSet = (summary) => summary.split('; ').filter(Boolean).sort().join('; ');
+const reasonsOf = (attempts) => reasonSet(Object.entries(attempts.reduce((n, a) => ({ ...n, [a.reason]: (n[a.reason] ?? 0) + 1 }), {})).map(([r, k]) => `${r}×${k}`).join('; '));
 
 // ── DB + API helpers ─────────────────────────────────────────────────────────
 let db;
 const col = (Model) => db.collection(Model.collection.collectionName);
 const sessionsOf = (groupId) => col(SessionModel).find({ groupId }).toArray();
+/** REQ-420.24, .37: a session's progress as the pages show it — completed, valid answers per scenario, up to the target. */
+async function progressOf(groupId, target = STUDY.targetSizePerScenario, total = STUDY.expectedScenarios) {
+  const sessions = await sessionsOf(groupId);
+  const completed = new Set((await col(SubmissionModel).find({ sessionId: { $in: sessions.map((x) => x._id) }, isCompleted: true, isInvalid: { $ne: true } }).toArray()).map((x) => String(x.sessionId)));
+  const answers = new Map();
+  for (const id of sessions.filter((x) => completed.has(String(x._id))).flatMap((x) => x.scenarioIds)) answers.set(String(id), (answers.get(String(id)) ?? 0) + 1);
+  return Math.floor(([...answers.values()].reduce((sum, k) => sum + Math.min(target, k), 0) * 100) / (total * target));
+}
 
 /** GraphQL call that returns { data, error } instead of throwing. */
 async function gqlRaw(query, variables = {}, { cookie, token } = {}) {
@@ -444,11 +468,11 @@ async function gql(query, variables, auth) {
 // Filled by enterSurvey from the first browser that passes Turnstile (REQ-102.1)
 const PARTICIPANT = { cookie: SIGNED_COOKIE ? `turnstile_verified=${SIGNED_COOKIE}` : '' };
 
-/** A participant driven through the API only (another device, or a filler). */
+/** A participant driven through the API only (a filler): the code is taken at the start (REQ-420.14, .32). */
 async function apiParticipant(groupId, participantId, { code, email, probability = 0.5 }) {
   const { startMixedSession: s } = await gql(
-    'mutation($g: ID!, $p: String) { startMixedSession(groupId: $g, participantId: $p) { sessionId assignedScenarios { _id } } }',
-    { g: groupId, p: participantId }, PARTICIPANT);
+    'mutation($g: ID!, $p: String, $c: String) { startMixedSession(groupId: $g, participantId: $p, code: $c) { sessionId assignedScenarios { _id } } }',
+    { g: groupId, p: participantId, c: code }, PARTICIPANT);
   const { startSurvey: sub } = await gql(
     'mutation($s: ID!, $p: String, $c: ConsentInput) { startSurvey(sessionId: $s, participantId: $p, consent: $c) { _id } }', { s: s.sessionId, p: participantId, c: CONSENT }, PARTICIPANT);
   for (const scenario of s.assignedScenarios) {
@@ -457,9 +481,18 @@ async function apiParticipant(groupId, participantId, { code, email, probability
   }
   const { drawRealisedRound: draw } = await gql('mutation($id: ID!) { drawRealisedRound(submissionId: $id) { payoutNtd } }', { id: sub._id }, PARTICIPANT);
   const { completeSurvey: done } = await gql(
-    'mutation($id: ID!, $code: String!, $email: String!, $q: [QuestionnaireAnswerInput!]!) { completeSurvey(submissionId: $id, registrationCode: $code, email: $email, questionnaire: $q) { isCompleted } }',
-    { id: sub._id, code, email, q: expectedAnswers(QUESTIONNAIRE.map(() => 0)) }, PARTICIPANT);
+    'mutation($id: ID!, $email: String!, $q: [QuestionnaireAnswerInput!]!) { completeSurvey(submissionId: $id, email: $email, questionnaire: $q) { isCompleted } }',
+    { id: sub._id, email, q: expectedAnswers(QUESTIONNAIRE.map(() => 0)) }, PARTICIPANT);
   return { sessionId: s.sessionId, submissionId: sub._id, scenarios: s.assignedScenarios.length, payoutNtd: draw.payoutNtd, isCompleted: done.isCompleted };
+}
+
+/** A session's pool: pool position → the scenario's edges and states (REQ-420.36). */
+const poolOf = async (groupId) => Object.fromEntries((await col(ScenarioModel).find({ groupId }).toArray())
+  .map((x) => [x.poolIndex, JSON.stringify([x.activeEdgeIds, x.edgeStates])]));
+/** A session's scenarios as pool positions, in the order shown. */
+async function poolOrder(session) {
+  const byId = new Map((await col(ScenarioModel).find({ _id: { $in: session?.scenarioIds ?? [] } }).toArray()).map((x) => [String(x._id), x.poolIndex]));
+  return (session?.scenarioIds ?? []).map((id) => byId.get(String(id)));
 }
 
 function parseCsv(text) {
@@ -488,6 +521,14 @@ async function exportPayments(page, saveAs) {
   return { file: download.suggestedFilename(), raw, header, rows, byId };
 }
 
+/** Click a download button on the open page; returns { header, rows, col(name) }. */
+async function downloadCsv(page, label, saveAs) {
+  const [download] = await Promise.all([page.waitForEvent('download'), click(button(page, label))]);
+  await download.saveAs(path.join(OUT_DIR, saveAs));
+  const [header = [], ...rows] = parseCsv((await fs.readFile(path.join(OUT_DIR, saveAs), 'utf8')).replace(/^\uFEFF/, '')).filter((r) => r.some(Boolean));
+  return { header, rows, col: (name) => rows.map((r) => r[header.indexOf(name)]) };
+}
+
 /** Σ Total Payout of an exported ledger vs the「Actual Payout」card on the open group page (REQ-408.9). */
 async function checkPayoutCard(page, ledger, label) {
   const idx = ledger.header.indexOf('Total Payout (NTD)');
@@ -511,7 +552,7 @@ async function journey() {
   const admin = await newContext(DEVICES.A, { desktop: true });
   const adminPage = await admin.newPage();
 
-  await step('admin', '1. Admin launches the study', async () => {
+  await step('admin', '1. Admin launches a paired study', async () => {
     run.activePage = adminPage;
     await adminPage.goto(`${BASE_URL}/admin/setup/mixed`);
     await adminPage.waitForURL(/\/login/);
@@ -523,41 +564,85 @@ async function journey() {
     await settle(adminPage);
     run.adminToken = await adminPage.evaluate(() => localStorage.getItem('token'));
 
-    await adminPage.locator('button', { hasText: '民進黨' }).nth(1).click(); // Partner Node → 民進黨
-    for (const handle of await adminPage.locator('[role="slider"]').all()) {
+    check('Setup page offers only the paired setup: no single option, no partner choice; the preview names both sessions (REQ-420.38)', 'false/true/false',
+      `${await adminPage.getByText('Single session').isVisible()}/${await adminPage.getByText('國國 + 國民', { exact: true }).isVisible()}/${await adminPage.getByText('Partner Node').isVisible()}`);
+    check('No number-of-codes input and no「Two sessions…」card (REQ-420.1)', '0/0',
+      `${await adminPage.getByLabel('Codes', { exact: true }).count()}/${await adminPage.getByText(/Two sessions with the same parameters/).count()}`);
+    // Name and Description sit in the left (configuration) column, above the party (REQ-420.1)
+    const nameBox = await adminPage.getByLabel('Name', { exact: true }).boundingBox();
+    const partyBox = await adminPage.getByText('Participant Party', { exact: true }).boundingBox();
+    const previewBox = await adminPage.getByText('Est. Participants', { exact: true }).boundingBox();
+    check('Name in the configuration column, above Participant Party', true,
+      Boolean(nameBox && partyBox && previewBox) && nameBox.y < partyBox.y && (MOBILE || nameBox.x < previewBox.x));
+    check('Return window is not a setting on the setup page (REQ-420.25)', 0, await adminPage.getByLabel('Return window (days)').count());
+    const sliders = await adminPage.locator('[role="slider"]').all(); // max k, scenarios/participant, target
+    for (const handle of sliders) {
       await handle.focus();
       await handle.press('Home'); // maxK 1, scenarios/participant 5 (UI minimum), target 1
     }
-    await adminPage.locator('input[placeholder^="k≤"]').fill(GROUP_NAME);
+    await sliders[2].press('ArrowRight'); // target 2
+    await adminPage.locator('input[placeholder*="配對"]').fill(PAIR_NAME);
     await settle(adminPage);
-    await shot(adminPage, 'admin-setup', `Mixed setup: focal 國民黨, partner 民進黨, max k ${STUDY.maxK}, ${STUDY.scenariosPerSession} scenarios/participant, target ${STUDY.targetSizePerScenario}`);
-    await click(button(adminPage, 'Launch Batch Sessions'));
+    const setupText = await bodyText(adminPage);
+    check(`Codes given by the system: Est. Participants ~${STUDY.codes} = ⌈18 × 2 ÷ 5⌉ (REQ-420.1)`, `~${systemCodes(STUDY.targetSizePerScenario)}`, setupText.match(/Est\. Participants\s*(~\d+)/)?.[1]);
+    check(`Est. cost = ${STUDY.codes} codes × 2 × NT$ ${MAX_TOTAL_NTD} (REQ-420.37)`, true, setupText.includes(`NT$ ${(STUDY.codes * 2 * MAX_TOTAL_NTD).toLocaleString()}`));
+    await shot(adminPage, 'admin-setup', `Paired setup: participants 國民黨 → 國國 + 國民, max k ${STUDY.maxK}, ${STUDY.scenariosPerSession} scenarios/participant, target ${STUDY.targetSizePerScenario}, ${STUDY.codes} codes`);
+    await click(button(adminPage, 'Launch Paired Sessions'));
     await click(button(adminPage, 'Yes, Launch'));
     await adminPage.waitForURL(/\/admin\/view\/batch\/[^/?]+/, { timeout: 60_000 });
-    run.groupId = decodeURIComponent(adminPage.url().split('/admin/view/batch/')[1].split(/[?#]/)[0]);
     await settle(adminPage);
 
-    const group = await col(SessionGroupModel).findOne({ _id: run.groupId });
-    check('Group saved with the configured settings', true,
-      group?.name === GROUP_NAME && group?.config?.maxK === STUDY.maxK && group?.config?.scenariosPerSession === STUDY.scenariosPerSession
-        && group?.config?.targetSizePerScenario === STUDY.targetSizePerScenario && group?.config?.focalNode === STUDY.focalNode
-        && group?.config?.opponentNode === STUDY.opponentNode);
-    check('Group totalScenarios', STUDY.expectedScenarios, group?.totalScenarios);
-    check('Scenario documents with responseCount 0', STUDY.expectedScenarios,
-      await col(ScenarioModel).countDocuments({ groupId: run.groupId, responseCount: 0, status: 'active' }));
-    run.inviteUrl = await adminPage.locator('input[readonly][value*="/survey/welcome"]').inputValue();
-    check('Invite (Public) URL', `${BASE_URL}/survey/welcome?groupId=${run.groupId}&mode=mixed`, run.inviteUrl);
+    const pair = await col(PairModel).findOne({ name: PAIR_NAME });
+    const groups = await col(SessionGroupModel).find({ pairId: pair?._id ?? '-' }).toArray();
+    const g = Object.fromEntries(groups.map((x) => [pairLabel(x.config.focalNode, x.config.opponentNode), x]));
+    run.pairId = pair?._id;
+    run.groupId = g['國國']?._id;
+    run.otherGroupId = g['國民']?._id;
+    check('One 國民黨 pair of two sessions 國國 + 國民 (REQ-420.1, .2)', 'KMT/國國,國民', `${pair?.party}/${Object.keys(g).sort().join(',')}`);
+    check('Both sessions saved with the configured settings (國國 = KMT1 vs KMT2, 國民 = KMT1 vs DPP4)', true,
+      groups.length === 2 && groups.every((x) => x.config.maxK === STUDY.maxK && x.config.scenariosPerSession === STUDY.scenariosPerSession
+        && x.config.targetSizePerScenario === STUDY.targetSizePerScenario && x.config.focalNode === 'KMT1')
+        && g['國國']?.config.opponentNode === 'KMT2' && g['國民']?.config.opponentNode === 'DPP4');
+    check('Session names end in ・國國 / ・國民', `${PAIR_NAME}・國國 / ${PAIR_NAME}・國民`, `${g['國國']?.name} / ${g['國民']?.name}`);
+    check('Opens the same-party session\'s page', `/admin/view/batch/${run.groupId}`, pathOf(adminPage));
+    check('totalScenarios of each session', `${STUDY.expectedScenarios}/${STUDY.expectedScenarios}`, `${g['國國']?.totalScenarios}/${g['國民']?.totalScenarios}`);
+    check('Scenario documents with responseCount 0, per session', `${STUDY.expectedScenarios}/${STUDY.expectedScenarios}`,
+      `${await col(ScenarioModel).countDocuments({ groupId: run.groupId, responseCount: 0, status: 'active' })}/${await col(ScenarioModel).countDocuments({ groupId: run.otherGroupId, responseCount: 0, status: 'active' })}`);
+    check('Both pools hold the same scenario at each pool position (REQ-420.36)', JSON.stringify(await poolOf(run.groupId)), JSON.stringify(await poolOf(run.otherGroupId)));
+
+    const codesCsv = await downloadCsv(adminPage, 'Download Codes', 'paired-codes.csv');
+    run.codes = codesCsv.col('Code');
+    const shape = new RegExp(`^[${CODE_ALPHABET}]{4}-[${CODE_ALPHABET}]{4}$`);
+    check(`Codes CSV: ${STUDY.codes} codes shown as XXXX-XXXX from the 31 symbols (REQ-420.5, .6)`, true, run.codes.length === STUDY.codes && run.codes.every((c) => shape.test(c)));
+    check('Codes CSV = the codes stored', (await col(CodeModel).find({ pairId: run.pairId }).toArray()).map((c) => formatCode(c._id)).sort().join(' '), [...run.codes].sort().join(' '));
+    check('Codes CSV columns', 'Code,國國 Status,國國 Completed At,國民 Status,國民 Completed At,Paired,Lapsed,Voided,Email,Notes', codesCsv.header.join(','));
+    [A.code, B.code, C.code] = run.codes;
+    run.inviteUrl = await adminPage.getByLabel('國國 link').inputValue();
+    run.otherUrl = await adminPage.getByLabel('國民 link').inputValue();
+    check('國國 invite link', `${BASE_URL}/survey/welcome?groupId=${run.groupId}&mode=mixed`, run.inviteUrl);
+    check('國民 invite link', `${BASE_URL}/survey/welcome?groupId=${run.otherGroupId}&mode=mixed`, run.otherUrl);
     ec('EC-13');
     check('Export Payments disabled while nobody has completed', true, await button(adminPage, 'Export Payments').isDisabled());
-    await shot(adminPage, 'admin-group', `Group page after launch — ${STUDY.expectedScenarios} scenarios, Public URL to share, Export Payments disabled`);
+    await shot(adminPage, 'admin-group', `國國 session page after launch — both links, ${STUDY.codes} unused codes, Export Payments disabled`);
   });
 
-  await step('participantA', '2. Participant A completes the survey from the invite link', async () => {
+  await step('participantA', '2. Participant A completes the 國國 session from its invite link', async () => {
     const context = await newContext(DEVICES.A);
     const page = await openPage(context, run.inviteUrl);
-    await shot(page, 'welcome', 'Welcome page opened from the invite URL');
-    check('開始實驗 disabled until the consent box is ticked (REQ-417)', true, await button(page, '開始實驗').isDisabled());
-    await startStudy(page);
+    await shot(page, 'welcome', 'Welcome page of the 國國 link: registration code, consent');
+    check('The paired link asks for the registration code (REQ-420.9)', true, await page.locator('#pair-code').isVisible());
+    check('繼續 disabled before a code is accepted', true, await button(page, '繼續').isDisabled());
+    ec('EC-16');
+    check('Wrong code → 「代碼不正確」', CODE_MESSAGES.INVALID, await enterCode(page, 'ZZZZ-ZZZZ'));
+    check('Wrong code: 繼續 stays disabled', true, await button(page, '繼續').isDisabled());
+    check('Wrong code logged as INVALID (REQ-420.19)', 1, await col(CodeAttemptModel).countDocuments({ groupId: run.groupId, reason: 'INVALID' }));
+    await shot(page, 'welcome-wrong-code', 'Wrong code ZZZZ-ZZZZ: 代碼不正確 (EC-16)');
+    ec(null);
+    check('Code typed in lower case with a space → first visit (REQ-420.7)', CODE_MESSAGES.FIRST, await enterCode(page, A.code.toLowerCase().replace('-', ' ')));
+    check('繼續 disabled until the consent box is ticked (REQ-417)', true, await button(page, '繼續').isDisabled());
+    await shot(page, 'welcome-first', `Code ${A.code}: 歡迎參與本實驗; 繼續 waits for the consent box`);
+    await page.getByLabel('我已閱讀並同意參與本研究').check();
+    await click(button(page, '繼續'));
     ec('EC-1');
     await intro(page, { record: true, wrongQuizFirst: true });
     ec(null);
@@ -571,6 +656,8 @@ async function journey() {
     run.participantIdA = sessionA?.metadata?.participantId;
     check(`Personal session created with ${STUDY.scenariosPerSession} scenarios after the intro`, STUDY.scenariosPerSession, sessionA?.scenarioIds?.length);
     check('Scenario 1 URL carries the session right after 進入測驗 (BUG-014)', sessionA?._id, firstScenarioUrl.get('sessionId'));
+    check('Visit 1 session: the code, visit 1, bound to this device (REQ-420.16)', `${normalizeCode(A.code)}/1/${run.participantIdA}`,
+      `${sessionA?.metadata?.code}/${sessionA?.metadata?.visit}/${sessionA?.metadata?.deviceIds?.join(',')}`);
 
     // BUG-013 / REQ-402.6: the first answer's save is lost — A must stay on scenario 1, then the retry saves it
     let dropped = 0;
@@ -585,16 +672,8 @@ async function journey() {
     await click(button(page, /^確認並(前往下一題|送出)$/)); // retry
     for (const [idx, value] of A.sliders.entries()) if (idx > 0) await answerScenario(page, idx, value, A.sliders.length, true);
 
-    await page.waitForURL(/\/survey\/outro\/1\b/);
-    await settle(page);
-    ec('EC-2');
-    check('Outro 1: 下一步 disabled while the code is empty', true, await button(page, '下一步').isDisabled());
-    ec(null);
-    await page.locator('input[placeholder="請輸入代碼"]').fill(A.code);
-    await shot(page, 'outro-code', `Outro 1: registration code ${A.code}`);
-    await click(button(page, '下一步'));
-
-    await page.waitForURL(/\/survey\/outro\/2\b/);
+    await page.waitForURL(/\/survey\/outro\/\d/);
+    check('Last scenario goes straight to the debrief, no code step (REQ-420.32)', '/survey/outro/2', pathOf(page));
     await page.getByText('合計').first().waitFor({ timeout: 30_000 });
     await settle(page);
     check('Debrief URL keeps the session, so a reload can restore it (BUG-014)', run.sessionIdA, new URL(page.url()).searchParams.get('sessionId'));
@@ -648,10 +727,10 @@ async function journey() {
     await context.close();
   }, { needs: ['admin'] });
 
-  await step('participantB', '3. Participant B starts but stops after 2 scenarios', async () => {
+  await step('participantB', '3. Participant B starts the 國國 session but stops after 2 scenarios', async () => {
     const context = await newContext(DEVICES.B);
     const page = await openPage(context, run.inviteUrl);
-    await startStudy(page);
+    check('B\'s code → first visit', CODE_MESSAGES.FIRST, await startStudy(page, B.code));
     await intro(page);
     const outcome = await enterSurvey(page);
     if (outcome !== 'scenarios') throw new Error(`進入測驗 failed: ${outcome}`);
@@ -664,6 +743,7 @@ async function journey() {
     const sessionB = await col(SessionModel).findOne({ groupId: run.groupId, _id: { $ne: run.sessionIdA } });
     run.sessionIdB = sessionB?._id;
     check('B has a different participant ID from A', true, Boolean(sessionB?.metadata?.participantId) && sessionB.metadata.participantId !== run.participantIdA);
+    check('B\'s session carries B\'s code', normalizeCode(B.code), sessionB?.metadata?.code);
     const subB = sessionB && (await col(SubmissionModel).findOne({ sessionId: sessionB._id }));
     check('B answered 2 scenarios', B.sliders.length, subB?.results?.length);
     check('B is not completed', false, Boolean(subB?.isCompleted));
@@ -677,7 +757,7 @@ async function journey() {
       (sub?.results ?? []).map((r) => r.cooperationProbability).join(', '));
     check('Response time recorded for every answer, in ms (REQ-402.5)', true,
       (sub?.results ?? []).length === A.sliders.length && sub.results.every((r) => Number.isInteger(r.responseTime) && r.responseTime > 0));
-    check('Registration code stored (registrationCode, BUG-015)', A.code, sub?.registrationCode);
+    check('Registration code stored as XXXX-XXXX, taken on the welcome page (REQ-420.32)', A.code, sub?.registrationCode);
     check('Email stored (email, BUG-015)', A.email, sub?.email);
     check('No demographics field any more (BUG-015)', undefined, sub?.demographics);
     check('Questionnaire Q1–Q8 stored as the option text clicked (REQ-416)', JSON.stringify(expectedAnswers(A.answers)), JSON.stringify(sub?.questionnaire));
@@ -717,7 +797,7 @@ async function journey() {
     const sessionsBefore = (await sessionsOf(run.groupId)).length;
     const submissionsBefore = await col(SubmissionModel).countDocuments({});
     const tab1 = await openPage(deviceC, run.inviteUrl);
-    await startStudy(tab1);
+    await startStudy(tab1, C.code);
     await intro(tab1, { stopAt: 4 });
     await shot(tab1, 'c-leaves-intro', 'C leaves on intro step 4 and closes the tab (EC-3)');
     await tab1.close();
@@ -726,8 +806,8 @@ async function journey() {
 
     ec('EC-4');
     const tab2 = await openPage(deviceC, run.inviteUrl);
-    observe('Coming back after leaving the intro opens', `${pathOf(tab2)} — the intro starts over (intro progress is not saved)`);
-    await startStudy(tab2);
+    observe('Coming back after leaving the intro opens', `${pathOf(tab2)} — the code again, then the intro starts over (intro progress is not saved)`);
+    await startStudy(tab2, C.code);
     await intro(tab2);
     const outcome = await enterSurvey(tab2);
     if (outcome !== 'scenarios') throw new Error(`進入測驗 failed: ${outcome}`);
@@ -759,7 +839,7 @@ async function journey() {
     const tab3 = await openPage(deviceC, run.inviteUrl);
     await tab3.waitForURL(/\/survey\/scenarios\/\d+/, { timeout: 30_000 }).catch(() => {});
     await settle(tab3);
-    check('Returning via the invite link resumes at scenario 3', '/survey/scenarios/2', pathOf(tab3));
+    check('Returning via the invite link resumes at scenario 3, no welcome page (REQ-420.15)', '/survey/scenarios/2', pathOf(tab3));
     check('No extra session for C', 1, (await sessionsOf(run.groupId)).filter((s) => s.metadata?.participantId === run.participantIdC).length);
     check('Same submission, still 2 answers', `${run.submissionIdC} / 2`, `${String((await subC())?._id)} / ${(await subC())?.results?.length}`);
     await shot(tab3, 'c-resumed', 'C closed the tab and opened the invite link again: resumed at scenario 3 (EC-5)');
@@ -791,19 +871,30 @@ async function journey() {
 
     ec(null);
     for (let idx = 3; idx < STUDY.scenariosPerSession; idx++) await answerScenario(tab3, idx, C.sliders[idx], STUDY.scenariosPerSession, false);
-    run.debriefC = await finishOutro(tab3, { code: C.code, email: C.email, answers: C.answers, prefix: 'c', record: true });
+    run.debriefC = await finishOutro(tab3, { email: C.email, answers: C.answers, prefix: 'c', record: true });
     const sub = await subC();
-    check('C completed with 5 answers', '5 / true', `${sub?.results?.length} / ${sub?.isCompleted}`);
+    check('C completed with 5 answers and C\'s code', `5 / true / ${C.code}`, `${sub?.results?.length} / ${sub?.isCompleted} / ${sub?.registrationCode}`);
     check('C payoutNtd = amount C saw', run.debriefC, sub?.payoutNtd);
     run.payoutC = sub?.payoutNtd;
     await shot(tab3, 'c-done', 'C finished');
     await tab3.close();
   }, { needs: ['admin'] });
 
-  await step('returnC', '6. C opens the invite link again after completing (EC-7)', async () => {
+  await step('returnC', '6. C opens the invite link again after completing (EC-7, EC-18)', async () => {
     ec('EC-7');
     const before = await col(SubmissionModel).findOne({ sessionId: run.sessionIdC });
-    const { page } = await expectTurnedAway(deviceC, run.inviteUrl, 'c-return', 'C returns after completing');
+    const page = await openPage(deviceC, run.inviteUrl);
+    check('A finished paired session is not resumed: the welcome page asks for the code', true, await page.locator('#pair-code').isVisible());
+    check('C\'s own code → 「您已參與本實驗」', CODE_MESSAGES.DONE, await enterCode(page, C.code));
+    check('繼續 stays disabled', true, await button(page, '繼續').isDisabled());
+    await shot(page, 'c-return-done', 'C returns after completing, own code: 您已參與本實驗 (EC-7)');
+    ec('EC-18');
+    check('Another code on the same device → 「此代碼無法再參與」', CODE_MESSAGES.DEVICE_USED, await enterCode(page, run.codes[3]));
+    check('… because the device used another code', 'DEVICE_USED', await codeStatusOf(page));
+    check('繼續 stays disabled', true, await button(page, '繼續').isDisabled());
+    check('Nothing created for the other code', 0, await col(SessionModel).countDocuments({ 'metadata.code': normalizeCode(run.codes[3]) }));
+    await shot(page, 'c-return-other-code', 'C\'s device with another code: 此代碼無法再參與 (EC-18)');
+    ec('EC-7');
     const after = await col(SubmissionModel).findOne({ sessionId: run.sessionIdC });
     check('No new session for C', 1, (await sessionsOf(run.groupId)).filter((s) => s.metadata?.participantId === run.participantIdC).length);
     check('No new submission for C', 1, await col(SubmissionModel).countDocuments({ participantId: run.participantIdC }));
@@ -813,25 +904,84 @@ async function journey() {
     await page.close();
   }, { needs: ['participantC'] });
 
-  await step('participantD', '7. The same person as A on another device, with A\'s code (EC-8)', async () => {
+  await step('secondVisit', '7. A comes back for the 國民 session on other devices (EC-8, EC-17, EC-20)', async () => {
     ec('EC-8');
-    run.d = await apiParticipant(run.groupId, D.participantId, { code: A.code, email: D.email });
-    observe('A second device with an already-used registration code is accepted', `completed: ${run.d.isCompleted}, payout NT$${run.d.payoutNtd}`);
-  }, { needs: ['admin'] });
+    const deviceE = await newContext(DEVICES.E);
+    const e = await openPage(deviceE, run.inviteUrl);
+    check('A\'s code on the 國國 link from another device, after completing → 「您已參與本實驗」', CODE_MESSAGES.DONE, await enterCode(e, A.code));
+    check('繼續 stays disabled', true, await button(e, '繼續').isDisabled());
+    const refused = await gqlRaw('mutation($g: ID!, $p: String, $c: String) { startMixedSession(groupId: $g, participantId: $p, code: $c) { sessionId } }',
+      { g: run.groupId, p: 'e2e-device-2', c: A.code }, PARTICIPANT);
+    check('The server refuses that start too (CODE_REJECTED:DONE, REQ-420.14)', true, /CODE_REJECTED:DONE/.test(refused.error ?? ''));
+    check('Nothing created: one 國國 session for A\'s code', 1, await col(SessionModel).countDocuments({ groupId: run.groupId, 'metadata.code': normalizeCode(A.code) }));
+    await shot(e, 'a-other-device-done', 'A\'s code on the 國國 link from another device: 您已參與本實驗 (EC-8)');
+    await deviceE.close();
 
-  await step('ledger', '8. Admin exports the payment ledger, removes the duplicate, exports again', async () => {
+    ec('EC-17');
+    const order1 = await poolOrder(await col(SessionModel).findOne({ _id: run.sessionIdA }));
+    const ctx2 = await newContext(DEVICES.P2);
+    const p2 = await openPage(ctx2, run.otherUrl);
+    check('A\'s code on the 國民 link, another device → 「歡迎回來本實驗」', CODE_MESSAGES.SECOND, await enterCode(p2, A.code));
+    await shot(p2, 'a-second-visit', 'The 國民 link on a second device: 歡迎回來本實驗');
+    await p2.getByLabel('我已閱讀並同意參與本研究').check();
+    await click(button(p2, '繼續'));
+    await intro(p2);
+    const out2 = await enterSurvey(p2);
+    if (out2 !== 'scenarios') throw new Error(`進入測驗 failed: ${out2}`);
+    const s2 = await col(SessionModel).findOne({ groupId: run.otherGroupId, 'metadata.code': normalizeCode(A.code) });
+    run.sessionIdA2 = s2?._id;
+    const order2 = await poolOrder(s2);
+    check('Visit 2 session: visit 2 (REQ-420.31)', 2, s2?.metadata?.visit);
+    check('Visit 2 has visit 1\'s scenarios (same pool positions) (REQ-420.23)', [...order1].sort().join(','), [...order2].sort().join(','));
+    observe('Pool positions in the order shown, visit 1 / visit 2 (reshuffled)', `${order1.join(',')} / ${order2.join(',')}`);
+    for (let i = 0; i < 2; i++) await answerScenario(p2, i, A.visit2[i], STUDY.scenariosPerSession, false);
+    await ctx2.close();
+
+    const ctx3 = await newContext(DEVICES.P3);
+    const p3 = await openPage(ctx3, run.otherUrl);
+    check('A third device, same code → 「將從中斷處繼續實驗」', CODE_MESSAGES.RESUME, await enterCode(p3, A.code));
+    await shot(p3, 'a-resume', 'A third device: 將從中斷處繼續實驗');
+    await p3.getByLabel('我已閱讀並同意參與本研究').check();
+    await click(button(p3, '繼續'));
+    await p3.waitForURL(/\/survey\/(scenarios|intro)\//, { timeout: 30_000 });
+    check('Continues at scenario 3 with no intro (REQ-420.15)', '/survey/scenarios/2', pathOf(p3));
+    for (let i = 2; i < STUDY.scenariosPerSession; i++) await answerScenario(p3, i, A.visit2[i], STUDY.scenariosPerSession, false);
+    await p3.waitForURL(/\/survey\/outro\/\d/);
+    await finishOutro(p3, { email: A.email, answers: A.answers, prefix: 'a2', record: false });
+    const visit2 = await col(SessionModel).find({ groupId: run.otherGroupId, 'metadata.code': normalizeCode(A.code) }).toArray();
+    const subs2 = await col(SubmissionModel).find({ sessionId: s2._id }).toArray();
+    run.submissionIdA2 = String(subs2[0]?._id);
+    check('One session, one completed submission of 5 answers, two devices bound (REQ-420.15)', '1/1/true/5/2',
+      `${visit2.length}/${subs2.length}/${subs2[0]?.isCompleted}/${subs2[0]?.results?.length}/${visit2[0]?.metadata?.deviceIds?.length}`);
+    await ctx3.close();
+
+    if (run.sessionIdB) {
+      ec('EC-20');
+      const deviceX = await newContext(DEVICES.X);
+      const x = await openPage(deviceX, run.otherUrl);
+      check('B is midway through 國國: B\'s code on the 國民 link → 「請先用原連結完成實驗」', CODE_MESSAGES.OTHER_IN_PROGRESS, await enterCode(x, B.code));
+      check('繼續 stays disabled', true, await button(x, '繼續').isDisabled());
+      check('Nothing created in the 國民 session for B\'s code', 0, await col(SessionModel).countDocuments({ groupId: run.otherGroupId, 'metadata.code': normalizeCode(B.code) }));
+      await shot(x, 'b-other-in-progress', 'B\'s code on the 國民 link while B\'s 國國 visit is unfinished: 請先用原連結完成實驗 (EC-20)');
+      await deviceX.close();
+    }
+  }, { needs: ['participantA'] });
+
+  await step('ledger', '8. Admin: payment ledger, codes panel, an invalid visit, CSV exports (EC-22)', async () => {
     run.activePage = adminPage;
     await adminPage.goto(`${BASE_URL}/admin/view/batch/${run.groupId}`);
     await settle(adminPage);
-    await shot(adminPage, 'admin-before-export', 'Group page after the participants — before Export Payments');
+    const panel = adminPage.getByRole('region', { name: 'Paired codes' });
+    await panel.waitFor({ timeout: 15_000 });
+    await shot(adminPage, 'admin-before-export', '國國 session page after the participants — before Export Payments');
 
+    const order1 = await poolOrder(await col(SessionModel).findOne({ _id: run.sessionIdA }));
     const first = await exportPayments(adminPage, 'payments-1-before-invalidation.csv');
     run.ledgerFile = first.file;
-    check('Filename {group}_payments_YYYYMMDD_HHmmss.csv', true, /_payments_\d{8}_\d{6}\.csv$/.test(first.file));
+    check('Filename {session}_payments_YYYYMMDD_HHmmss.csv', true, /_payments_\d{8}_\d{6}\.csv$/.test(first.file));
     check('UTF-8 BOM', 'efbbbf', first.raw.subarray(0, 3).toString('hex'));
     const payable = await col(SubmissionModel).find({ sessionId: { $in: (await sessionsOf(run.groupId)).map((s) => s._id) }, isCompleted: true, isInvalid: { $ne: true } }).toArray();
     check('One row per completed, valid submission (B excluded)', payable.map((s) => String(s._id)).sort().join(','), first.rows.map((r) => r[0]).sort().join(','));
-
     const a = first.byId[run.submissionIdA] ?? {};
     run.ledgerTotal = Number(a['Total Payout (NTD)']);
     check('A: Registration Code', A.code, a['Registration Code']);
@@ -840,48 +990,145 @@ async function journey() {
     check('A: Points', String(run.draw?.realisedPoints), a.Points);
     check('A: Participation Fee (NTD)', String(PARTICIPATION_FEE_NTD), a['Participation Fee (NTD)']);
     check('A: Total Payout = debrief amount', run.debriefZ, run.ledgerTotal);
+    check('A: Visit 1, Pool Indexes in the order shown (REQ-420.36)', `1/${order1.join(';')}`, `${a.Visit}/${a['Pool Indexes']}`);
     if (run.submissionIdC) check('C: Total Payout = amount C saw', run.debriefC, Number(first.byId[run.submissionIdC]?.['Total Payout (NTD)']));
     await checkPayoutCard(adminPage, first, 'before invalidation');
 
-    if (run.d) {
-      ec('EC-8');
-      const codes = first.rows.map((r) => r[first.header.indexOf('Registration Code')]);
-      const dupes = [...new Set(codes.filter((c, i) => codes.indexOf(c) !== i))];
-      observe('Registration codes listed more than once in the ledger', dupes.length ? dupes.join(', ') : 'none');
-      await shot(adminPage, 'ledger-first-export', `First export: ${first.rows.length} rows${dupes.length ? ` — code ${dupes.join(', ')} appears twice` : ''}`);
+    // A figure's text, without its tooltip (hidden until hover / focus)
+    const figure = (name) => panel.getByRole('group', { name, exact: true });
+    const tile = async (name) => Number((await figure(name).innerText()).match(/\d+/)?.[0]);
+    check(`Panel: 1 paired (A), 2 waiting (B, C), ${STUDY.codes - 3} unused (REQ-420.29)`, `1/2/${STUDY.codes - 3}`,
+      `${await tile('Paired')}/${await tile('Waiting')}/${await tile('Unused')}`);
+    const progressDb = `國國 ${await progressOf(run.groupId)}% 國民 ${await progressOf(run.otherGroupId)}%`;
+    check('Panel: progress per session = the completed answers in the DB — 國國 has A and C, 國民 only A (REQ-420.37)', progressDb,
+      (await figure('Progress').innerText()).replace(/\s+/g, ' ').match(/國國 \d+% 國民 \d+%/)?.[0]);
+    check('… and a single visit counts: 國國 is ahead of 國民 (REQ-420.24)', true, (await progressOf(run.groupId)) > (await progressOf(run.otherGroupId)));
+    // REQ-420.40: this session's refusals are a tab of「All Submission」, not part of the codes panel
+    const attemptsHere = await col(CodeAttemptModel).countDocuments({ groupId: run.groupId });
+    const attemptsTab = button(adminPage, /^Failed attempts \(/);
+    check('「All Submission」has a Failed attempts tab counting this session\'s refusals (REQ-420.19, .40)', `Failed attempts (${attemptsHere})`, (await attemptsTab.innerText()).trim());
+    check('The codes panel no longer lists failed attempts', 0, await panel.getByText('Failed attempts').count());
+    await click(attemptsTab);
+    const attemptsTable = adminPage.locator('table', { has: adminPage.getByRole('columnheader', { name: 'Code entered' }) });
+    await attemptsTable.waitFor({ timeout: 5000 });
+    check('One row per refusal of this session', attemptsHere, await attemptsTable.locator('tbody tr').count());
+    check('A\'s wrong code ZZZZ-ZZZZ listed with reason INVALID', 1, await attemptsTable.locator('tr', { hasText: 'ZZZZ-ZZZZ' }).filter({ hasText: 'INVALID' }).count());
+    await shot(adminPage, 'admin-failed-attempts', `「All Submission」→「Failed attempts (${attemptsHere})」: the 國國 session's refused code entries (REQ-420.40)`);
+    await click(button(adminPage, /^Valid \(/));
+    const mixedTable = adminPage.locator('table', { has: adminPage.getByRole('columnheader', { name: 'Participant ID' }) });
+    check('Submission table shows each code (REQ-420.35)', '1/1', `${await mixedTable.locator('td', { hasText: A.code }).count()}/${await mixedTable.locator('td', { hasText: C.code }).count()}`);
 
-      const row = adminPage.locator('tr', { hasText: D.participantId }).first();
+    // REQ-420.42: each submission's failed attempts, linked by device or by the code entered, in both sessions
+    const linkedA = await linkedInDb(A.code);
+    const cellA = mixedTable.getByRole('button', { name: `Failed attempts ${A.code}`, exact: true });
+    check('A\'s Failed attempts = the DB count by device or code entered (REQ-420.42)', String(linkedA.length), (await cellA.innerText()).trim());
+    check('… and amber: a typo and a return, nothing alarming', 'some', await cellA.getAttribute('data-flag'));
+    if (run.submissionIdC) check('C\'s is red: C\'s device tried another code (DEVICE_USED)', 'high', await mixedTable.getByRole('button', { name: `Failed attempts ${C.code}`, exact: true }).getAttribute('data-flag'));
+    await click(cellA);
+    const listA = adminPage.locator('table:has(th:text-is("Session"))').last();
+    await listA.waitFor({ timeout: 5000 });
+    check('Opening it lists one row per linked attempt', linkedA.length, await listA.locator('tbody tr').count());
+    check('… ZZZZ-ZZZZ (INVALID) from A\'s device, and A\'s code (DONE) from the other device', 'true/true',
+      `${(await listA.locator('tr', { hasText: 'ZZZZ-ZZZZ' }).filter({ hasText: 'INVALID' }).count()) > 0}/${(await listA.locator('tr', { hasText: A.code }).filter({ hasText: 'DONE' }).count()) > 0}`);
+    await shot(adminPage, 'admin-linked-attempts', `Valid tab: A's ${linkedA.length} failed attempts listed under A's row (amber); C's red (another code on C's device)`);
+    await click(cellA);
+    check(`Budget = ${STUDY.codes} codes × NT$ ${MAX_TOTAL_NTD} (REQ-420.37)`, true, (await bodyText(adminPage)).includes(`NT$ ${(STUDY.codes * MAX_TOTAL_NTD).toLocaleString()} (${STUDY.codes} codes)`));
+    await shot(adminPage, 'admin-panel', `國國 page: codes panel 1 paired / 2 waiting / ${STUDY.codes - 3} unused, progress per session, code column, failed attempts`);
+
+    // REQ-420.39: the page describes the pair
+    const roles = adminPage.locator('div', { has: adminPage.getByText('Role Assignment', { exact: true }) }).last();
+    check('Role Assignment shows both sessions of the pair (REQ-420.39)', 'Role Assignment Participants: 國民黨 Partner in 國國 (this session): 國民黨 Partner in 國民: 民進黨',
+      (await roles.innerText()).replace(/\s+/g, ' ').trim());
+    check('No single-session Public URL card on a paired page (REQ-420.39)', '0/0',
+      `${await adminPage.getByText('Public URL', { exact: true }).count()}/${await adminPage.getByText('Share this URL with all participants').count()}`);
+    // REQ-420.34: every figure has a tooltip, shown on hover and on keyboard focus
+    const tips = panel.getByRole('tooltip', { includeHidden: true }); // getByRole skips hidden ones by default
+    check('Every figure has a tooltip (7), hidden until asked for', '7/0', `${await tips.count()}/${(await Promise.all((await tips.all()).map((t) => t.isVisible()))).filter(Boolean).length}`);
+    await figure('Lapsed').hover();
+    const lapsedTip = panel.getByRole('tooltip').filter({ hasText: 'return window' }).first();
+    check('Hovering「Lapsed」shows what it counts', true, await lapsedTip.waitFor({ timeout: 5000 }).then(() => true, () => false));
+    check('The tooltip names the 14-day window and the anchor', true, /14-day return window.*first completion/.test(await lapsedTip.innerText()));
+    await shot(adminPage, 'admin-panel-tooltip', 'Codes panel: hovering「Lapsed」shows its tooltip (REQ-420.34)');
+    await adminPage.mouse.move(0, 0);
+    await figure('Progress').focus();
+    check('Keyboard focus on「Progress」shows its tooltip', true, await panel.getByRole('tooltip').filter({ hasText: 'marked completed at 100%' }).isVisible());
+    await figure('Progress').blur();
+
+    if (run.participantIdC) {
+      ec('EC-22');
+      // The codes panel also lists C's code: take the submission row, the one with the button
+      const row = adminPage.locator('tr', { hasText: C.code, has: adminPage.locator('button[title="Mark as invalid"]') }).first();
       await click(row.locator('button[title="Mark as invalid"]'));
       await click(button(adminPage, 'Mark Invalid'));
       // The dialog closes only after the list reloads (slower on production); until then it covers Export Payments
       await button(adminPage, 'Mark Invalid').waitFor({ state: 'hidden', timeout: 30_000 });
       await adminPage.waitForTimeout(500);
       await settle(adminPage);
-      check('Admin marked the duplicate invalid (DB)', true, (await col(SubmissionModel).findOne({ participantId: D.participantId }))?.isInvalid);
-      await shot(adminPage, 'ledger-invalidated', 'Admin marked the duplicate submission invalid');
+      check('Admin marked C\'s visit invalid (DB)', true, (await col(SubmissionModel).findOne({ sessionId: run.sessionIdC }))?.isInvalid);
       const second = await exportPayments(adminPage, 'payments.csv');
-      check('After invalidation the duplicate is gone from the ledger', false, Boolean(second.byId[run.d.submissionId]));
+      check('After invalidation C is gone from the ledger', false, Boolean(second.byId[run.submissionIdC]));
       check('A is still listed with the same total', run.debriefZ, Number(second.byId[run.submissionIdA]?.['Total Payout (NTD)']));
       await checkPayoutCard(adminPage, second, 'after invalidation, no reload');
       run.ledger = second;
+      await adminPage.waitForFunction((el) => /\b1\b/.test(el.innerText), await figure('Voided').elementHandle(), { timeout: 15_000 }).catch(() => {});
+      check('Panel: C\'s code voided, B still waiting (REQ-420.8)', '1/1', `${await tile('Voided')}/${await tile('Waiting')}`);
+      await shot(adminPage, 'admin-invalidated', 'C\'s visit marked invalid: gone from the ledger, its code voided');
+      const deviceE = await newContext(DEVICES.E);
+      const e = await openPage(deviceE, run.otherUrl);
+      check('C\'s code on the 國民 link → 「此代碼無法再參與」', CODE_MESSAGES.VOIDED, await enterCode(e, C.code));
+      check('… because the code is voided', 'VOIDED', await codeStatusOf(e));
+      check('繼續 stays disabled', true, await button(e, '繼續').isDisabled());
+      await shot(e, 'c-voided', 'C\'s code on the 國民 link after the invalidation: 此代碼無法再參與 (EC-22)');
+      await deviceE.close();
+      run.activePage = adminPage;
+      ec(null);
     } else {
       run.ledger = first;
       await fs.copyFile(path.join(OUT_DIR, 'payments-1-before-invalidation.csv'), path.join(OUT_DIR, 'payments.csv'));
     }
-    await settle(adminPage);
-    await shot(adminPage, 'admin-after-export', `Export Payments downloaded ${run.ledger.file}`);
 
-    // Submissions CSV carries the questionnaire answers (REQ-416)
-    const [download] = await Promise.all([adminPage.waitForEvent('download'), click(button(adminPage, 'Export CSV'))]);
-    await download.saveAs(path.join(OUT_DIR, 'submissions.csv'));
-    const [header = [], ...rows] = parseCsv((await fs.readFile(path.join(OUT_DIR, 'submissions.csv'), 'utf8')).replace(/^\uFEFF/, '')).filter((r) => r.some(Boolean));
+    // Adding codes sits inside the folded Codes list (REQ-420.6, .34)
+    check('「Codes to add」hidden until the Codes list is opened (REQ-420.34)', false, await panel.getByLabel('Codes to add').isVisible());
+    await click(panel.locator('summary', { hasText: 'Codes (' }));
+    await adminPage.getByLabel('Codes to add').fill('2');
+    await click(button(adminPage, 'Add Codes'));
+    await panel.getByText(`${STUDY.codes + 2} codes`).first().waitFor({ timeout: 15_000 });
+    check('Add Codes: 2 more codes stored and listed (REQ-420.6)', `${STUDY.codes + 2}/${STUDY.codes + 2}`,
+      `${await col(CodeModel).countDocuments({ pairId: run.pairId })}/${(await panel.locator('summary', { hasText: 'Codes (' }).innerText()).match(/\d+/)?.[0]}`);
+
+    // The assistant's email and notes per code (REQ-420.41): saved on leaving the field or Enter
+    const NOTE = { email: 'a.participant@example.com', notes: '電話聯絡過，週五回訪' };
+    const codeDoc = () => col(CodeModel).findOne({ _id: normalizeCode(A.code) });
+    await adminPage.getByLabel(`Email ${A.code}`).fill(NOTE.email);
+    await adminPage.getByLabel(`Notes ${A.code}`).fill(NOTE.notes); // focusing Notes leaves Email → saved
+    await adminPage.getByLabel(`Notes ${A.code}`).press('Enter');
+    for (let i = 0; i < 75 && (await codeDoc())?.notes !== NOTE.notes; i++) await adminPage.waitForTimeout(200);
+    const savedNote = await codeDoc();
+    check('Email and notes stored for A\'s code (REQ-420.41)', `${NOTE.email}/${NOTE.notes}`, `${savedNote?.email}/${savedNote?.notes}`);
+    await adminPage.getByLabel(`Email ${B.code}`).fill('not-an-email');
+    await adminPage.getByLabel(`Email ${B.code}`).press('Enter');
+    await adminPage.getByText('Invalid email').first().waitFor({ timeout: 15_000 });
+    check('A malformed email is refused and the field goes back to empty', '/', `${(await col(CodeModel).findOne({ _id: normalizeCode(B.code) }))?.email}/${await adminPage.getByLabel(`Email ${B.code}`).inputValue()}`);
+    const notesCsv = await downloadCsv(adminPage, 'Download Codes', 'paired-codes-notes.csv');
+    const noteRow = notesCsv.rows.find((r) => r[0] === A.code) ?? [];
+    check('Codes CSV carries the email and notes', `${NOTE.email}/${NOTE.notes}`, `${noteRow[notesCsv.header.indexOf('Email')]}/${noteRow[notesCsv.header.indexOf('Notes')]}`);
+    await shot(adminPage, 'admin-code-notes', 'Codes list: the assistant\'s email and notes for A\'s code; a malformed email refused');
+    check('Return window fixed: panel shows 14 days, no input or Save (REQ-420.25)', 'true/0/0',
+      `${await panel.getByText('return window 14 days').isVisible()}/${await panel.getByLabel('Return window (days)').count()}/${await panel.getByRole('button', { name: 'Save', exact: true }).count()}`);
+    await settle(adminPage);
+    await shot(adminPage, 'admin-after-export', `Codes panel after Add Codes (2), return window fixed at 14 days; Export Payments downloaded ${run.ledger.file}`);
+
+    // Research CSV: the questionnaire (REQ-416) and the paired columns (REQ-420.36)
+    const csv = await downloadCsv(adminPage, 'Export CSV', 'submissions.csv');
+    const { header, rows } = csv;
+    const rowsA = rows.filter((r) => r[header.indexOf('Submission ID')] === run.submissionIdA);
+    const rowA = rowsA[0];
     check('Submissions CSV has columns Q1–Q8', true, QUESTIONNAIRE.every((x) => header.includes(x.id)));
-    const rowA = rows.find((r) => r[header.indexOf('Submission ID')] === run.submissionIdA);
     check('A\'s CSV row has the questionnaire answers as the option text (REQ-416)', expectedAnswers(A.answers).map((x) => x.answer).join(','),
       rowA && QUESTIONNAIRE.map((x) => rowA[header.indexOf(x.id)]).join(','));
     const subA = await col(SubmissionModel).findOne({ _id: new mongoose.Types.ObjectId(run.submissionIdA) });
     check('A\'s 「Answered At」 cells are ISO 8601 and equal the DB times (BUG-017)', (subA?.results ?? []).map((r) => r.answeredAt?.toISOString()).join(','),
-      rows.filter((r) => r[header.indexOf('Submission ID')] === run.submissionIdA).map((r) => r[header.indexOf('Answered At')]).join(','));
+      rowsA.map((r) => r[header.indexOf('Answered At')]).join(','));
     check('Submissions CSV has the consent and device columns (REQ-417, REQ-418)', true,
       ['Consented At', 'Consent Version', 'Device Type', 'User Agent'].every((h) => header.includes(h)));
     check('A\'s CSV row: device type and consent filled', `${MOBILE ? 'mobile' : 'desktop'},true`,
@@ -889,55 +1136,94 @@ async function journey() {
     check('Submissions CSV: Registration Code column, no Age/Gender/Education (REQ-362)', 'true,false',
       [header.includes('Registration Code'), ['Age', 'Gender', 'Education'].some((h) => header.includes(h))].join(','));
     check('A\'s CSV row has the registration code and the email (REQ-362, 2026-11-19)', `${A.code},${A.email}`, rowA && `${rowA[header.indexOf('Registration Code')]},${rowA[header.indexOf('Email')]}`);
-    check('A\'s CSV rows carry the response time (REQ-402.5)', true,
-      rows.filter((r) => r[header.indexOf('Submission ID')] === run.submissionIdA).every((r) => Number(r[header.indexOf('Response Time (ms)')]) > 0));
+    check('A\'s CSV rows carry the response time (REQ-402.5)', true, rowsA.length > 0 && rowsA.every((r) => Number(r[header.indexOf('Response Time (ms)')]) > 0));
+    check('Submissions CSV ends with Visit, Visit Started At, Pool Index, Failed Attempts, Failed Attempt Reasons (REQ-420.36, .42)', 'Visit,Visit Started At,Pool Index,Failed Attempts,Failed Attempt Reasons', header.slice(-5).join(','));
+    const linkedNow = await linkedInDb(A.code);
+    check('A\'s rows: Failed Attempts and Reasons = the DB (REQ-420.42)', `${linkedNow.length}/${reasonsOf(linkedNow)}`,
+      [...new Set(rowsA.map((r) => `${r[header.indexOf('Failed Attempts')]}/${reasonSet(r[header.indexOf('Failed Attempt Reasons')])}`))].join('|'));
+    const sessionA = await col(SessionModel).findOne({ _id: run.sessionIdA });
+    check('A\'s rows: visit 1, started when the session was created, pool positions = the session\'s', `1/${sessionA?.createdAt?.toISOString()}/${[...order1].sort().join(',')}`,
+      `${[...new Set(rowsA.map((r) => r[header.indexOf('Visit')]))].join('|')}/${[...new Set(rowsA.map((r) => r[header.indexOf('Visit Started At')]))].join('|')}/${rowsA.map((r) => r[header.indexOf('Pool Index')]).sort().join(',')}`);
+
+    if (run.submissionIdA2) {
+      // A's second visit, on the 國民 session's page
+      await adminPage.goto(`${BASE_URL}/admin/view/batch/${run.otherGroupId}`);
+      await settle(adminPage);
+      await panel.waitFor({ timeout: 15_000 });
+      const order2 = await poolOrder(await col(SessionModel).findOne({ _id: run.sessionIdA2 }));
+      const csv2 = await downloadCsv(adminPage, 'Export CSV', 'submissions-國民.csv');
+      const rowsA2 = csv2.rows.filter((r) => r[csv2.header.indexOf('Submission ID')] === run.submissionIdA2);
+      check('國民 CSV: A\'s rows are visit 2 with visit 1\'s pool positions (REQ-420.23, .36)', `2/${[...order1].sort().join(',')}`,
+        `${[...new Set(rowsA2.map((r) => r[csv2.header.indexOf('Visit')]))].join('|')}/${rowsA2.map((r) => r[csv2.header.indexOf('Pool Index')]).sort().join(',')}`);
+      const ledger2 = await exportPayments(adminPage, 'payments-國民.csv');
+      const rowA2 = ledger2.byId[run.submissionIdA2] ?? {};
+      check('國民 ledger: A\'s own row — code, visit 2, pool positions in the order shown (REQ-420.33, .36)', `${A.code}/2/${order2.join(';')}`,
+        `${rowA2['Registration Code']}/${rowA2.Visit}/${rowA2['Pool Indexes']}`);
+      await shot(adminPage, 'admin-other-session', '國民 session page: A\'s second visit, the same codes panel');
+    }
   }, { needs: ['participantA', 'database'] });
 
-  await step('fullGroup', '9. A group whose scenarios all reached their target (EC-9)', async () => {
-    ec('EC-9');
-    const { createMixedGroup: g } = await gql(
-      'mutation($i: GroupConfigInput!, $n: String!) { createMixedGroup(input: $i, name: $n) { groupId totalScenarios } }',
-      { i: { maxK: 1, scenariosPerSession: STUDY.expectedScenarios, targetSizePerScenario: 1, focalNode: 'KMT1', opponentNode: 'DPP4', sampleSize: 1 }, n: 'E2E full group' },
-      { token: run.adminToken });
-    run.fullGroupId = g.groupId;
-    const filler = await apiParticipant(g.groupId, 'e2e-filler', { code: 'FILL01', email: 'filler@example.com' });
-    check('The filler answered every scenario', g.totalScenarios, filler.scenarios);
-    check('Every scenario reached its target', 0, await col(ScenarioModel).countDocuments({ groupId: g.groupId, responseCount: { $lt: 1 } }));
-    check('Group marked completed (REQ-309)', 'completed', (await col(SessionGroupModel).findOne({ _id: g.groupId }))?.status);
-
-    const deviceE = await newContext(DEVICES.E);
-    const url = `${BASE_URL}/survey/welcome?groupId=${g.groupId}&mode=mixed`;
-    await expectTurnedAway(deviceE, url, 'full-group', 'New visitor to a full group');
-    check('No session created for the new visitor (REQ-405.1)', 1, (await sessionsOf(g.groupId)).length);
-    const apiStart = await gqlRaw('mutation($g: ID!) { startMixedSession(groupId: $g, participantId: "e2e-late") { sessionId } }', { g: g.groupId }, PARTICIPANT);
-    check('startMixedSession refused for a full group (GROUP_FULL)', true, /GROUP_FULL/.test(apiStart.error ?? ''));
-    const extra = (await sessionsOf(g.groupId)).find((s) => s.metadata?.participantId !== 'e2e-filler');
-    if (extra) {
-      const reused = await col(ScenarioModel).countDocuments({ _id: { $in: extra.scenarioIds }, responseCount: { $gte: 1 } });
-      observe('The visitor was given scenarios that already reached their target', `${reused} of ${extra.scenarioIds.length}`);
+  await step('dppPair', '9. A 民進黨 pair: 民民 + 民國 (EC-21)', async () => {
+    const DPP_NAME = 'E2E DPP pair';
+    const page = adminPage;
+    run.activePage = page;
+    await page.goto(`${BASE_URL}/admin/setup/mixed`);
+    await settle(page);
+    await click(page.locator('button', { hasText: '民進黨' }).first()); // participant party
+    for (const handle of await page.locator('[role="slider"]').all()) {
+      await handle.focus();
+      await handle.press('Home');
     }
-    await deviceE.close();
-  }, { needs: ['admin'] });
+    await page.locator('input[placeholder*="配對"]').fill(DPP_NAME);
+    await settle(page);
+    const dppSetup = await bodyText(page);
+    const dppN = systemCodes(1); // target 1 → ⌈18 ÷ 5⌉ = 4
+    check('民進黨 setup: the preview names 民民 + 民國', true, await page.getByText('民民 + 民國', { exact: true }).isVisible());
+    check(`Est. cost = ${dppN} codes (given by the system) × 2 × NT$ ${MAX_TOTAL_NTD}`, true, dppSetup.includes(`NT$ ${(dppN * 2 * MAX_TOTAL_NTD).toLocaleString()}`));
+    await shot(page, 'dpp-setup', `Paired setup, participants 民進黨: creates 民民 + 民國, ${dppN} codes given by the system`);
+    await click(button(page, 'Launch Paired Sessions'));
+    await click(button(page, 'Yes, Launch'));
+    await page.waitForURL(/\/admin\/view\/batch\/[^/?]+/, { timeout: 60_000 });
+    await settle(page);
+    const dppPair = await col(PairModel).findOne({ name: DPP_NAME });
+    const dppGroups = await col(SessionGroupModel).find({ pairId: dppPair?._id ?? '-' }).toArray();
+    const d = Object.fromEntries(dppGroups.map((x) => [pairLabel(x.config.focalNode, x.config.opponentNode), x]));
+    check('民進黨 pair: party DPP, 民民 = DPP3 vs DPP4, 民國 = DPP3 vs KMT2', 'DPP / DPP3-DPP4 / DPP3-KMT2',
+      `${dppPair?.party} / ${d['民民']?.config.focalNode}-${d['民民']?.config.opponentNode} / ${d['民國']?.config.focalNode}-${d['民國']?.config.opponentNode}`);
+    check('Opens the same-party session\'s page (民民)', `/admin/view/batch/${d['民民']?._id}`, pathOf(page));
+    check('Both pools hold the same scenario at each pool position', JSON.stringify(await poolOf(d['民民']._id)), JSON.stringify(await poolOf(d['民國']._id)));
+    const dppCodes = (await col(CodeModel).find({ pairId: dppPair._id }).toArray()).map((c) => formatCode(c._id));
+    check(`The system created ${dppN} codes for the 民進黨 pair (REQ-420.1)`, dppN, dppCodes.length);
+    const dppLink = await page.getByLabel('民國 link').inputValue();
 
-  await step('otherLink', '9b. C opens another group\'s invite link (EC-14)', async () => {
-    ec('EC-14');
-    const { createMixedGroup: g } = await gql(
-      'mutation($i: GroupConfigInput!, $n: String!) { createMixedGroup(input: $i, name: $n) { groupId } }',
-      { i: { maxK: 1, scenariosPerSession: STUDY.expectedScenarios, targetSizePerScenario: 1, focalNode: 'KMT1', opponentNode: 'DPP4', sampleSize: 1 }, n: 'E2E second link' },
-      { token: run.adminToken });
-    await expectTurnedAway(deviceC, `${BASE_URL}/survey/welcome?groupId=${g.groupId}&mode=mixed`, 'other-link', 'C on another group\'s link');
-    const apiStart = await gqlRaw('mutation($g: ID!, $p: String) { startMixedSession(groupId: $g, participantId: $p) { sessionId } }', { g: g.groupId, p: run.participantIdC }, PARTICIPANT);
-    check('startMixedSession refused (ALREADY_PARTICIPATED)', true, /ALREADY_PARTICIPATED/.test(apiStart.error ?? ''));
-    check('No session created in the second group', 0, (await sessionsOf(g.groupId)).length);
-  }, { needs: ['participantC'] });
+    const ctx4 = await newContext(DEVICES.P4);
+    const p4 = await openPage(ctx4, dppLink);
+    ec('EC-21');
+    check('A 國民黨 pair\'s code on a 民進黨 link → 「代碼不正確」', CODE_MESSAGES.INVALID, await enterCode(p4, A.code));
+    await shot(p4, 'dpp-other-pair-code', 'A 國民黨 code on the 民國 link: 代碼不正確 (EC-21)');
+    ec(null);
+    check('The cross-party session may come first → 「歡迎參與本實驗」 (REQ-420.13)', CODE_MESSAGES.FIRST, await enterCode(p4, dppCodes[0]));
+    await p4.getByLabel('我已閱讀並同意參與本研究').check();
+    await click(button(p4, '繼續'));
+    await intro(p4);
+    const out4 = await enterSurvey(p4);
+    if (out4 !== 'scenarios') throw new Error(`進入測驗 failed: ${out4}`);
+    await settle(p4);
+    const s4 = await col(SessionModel).findOne({ groupId: d['民國']._id });
+    check('民國 visit 1: 民進黨 participant vs 國民黨 partner, 5 scenarios', `DPP3/KMT2/1/${STUDY.scenariosPerSession}`,
+      `${s4?.focalNode}/${s4?.opponentNode}/${s4?.metadata?.visit}/${s4?.scenarioIds?.length}`);
+    await shot(p4, 'dpp-scenario', '民國 session, scenario 1: 民進黨 participant, 國民黨 partner');
+    await ctx4.close();
+    run.activePage = page;
+  }, { needs: ['admin'] });
 
   await step('entryPoints', '10. Non-Chrome browser and an unknown invite link (EC-10, EC-11)', async () => {
     ec('EC-10');
     const firefox = await newContext(DEVICES.firefox);
     const ff = await openPage(firefox, run.inviteUrl);
     check('Chrome notice shown', true, (await bodyText(ff)).includes('請使用 Google Chrome 瀏覽器'));
-    check('開始實驗 disabled', true, await button(ff, '開始實驗').isDisabled());
-    await shot(ff, 'non-chrome', 'Firefox user agent: Chrome notice, 開始實驗 disabled (EC-10)');
+    check('繼續 disabled', true, await button(ff, '繼續').isDisabled());
+    await shot(ff, 'non-chrome', 'Firefox user agent: Chrome notice, 繼續 disabled (EC-10)');
     await firefox.close();
 
     ec('EC-11');
@@ -946,7 +1232,7 @@ async function journey() {
     const text = await bodyText(page);
     check('「找不到此實驗」 shown on arrival (REQ-405.2)', true, text.includes('找不到此實驗'));
     check('Tells the participant to check the link with the researcher', true, text.includes('請向研究人員確認連結'));
-    check('No 開始實驗 button', false, await button(page, '開始實驗').isVisible());
+    check('No code field and no start button', 'false/false', `${await page.locator('#pair-code').isVisible()}/${await button(page, /^(開始實驗|繼續)$/).isVisible()}`);
     check('No session created', 0, (await sessionsOf('does-not-exist')).length);
     await shot(page, 'unknown-link-arrival', 'Invite link with an unknown group — on arrival (EC-11)');
     await deviceX.close();
@@ -954,92 +1240,108 @@ async function journey() {
 
   await step('apiGuards', '11. Direct API misuse (EC-12)', async () => {
     ec('EC-12');
+    const start = 'mutation($g: ID!, $p: String, $c: String) { startMixedSession(groupId: $g, participantId: $p, code: $c) { sessionId } }';
     const scenarioId = (await col(SessionModel).findOne({ _id: run.sessionIdA }))?.scenarioIds?.[0];
     const outOfRange = await gqlRaw('mutation($id: ID!, $sc: ID!) { saveSurveyAnswer(submissionId: $id, scenarioId: $sc, cooperationProbability: 1.5, responseTime: 3000) { _id } }',
       { id: run.submissionIdA, sc: scenarioId }, PARTICIPANT);
     check('Answer 1.5 rejected (REQ-402)', 'cooperationProbability must be between 0 and 1', outOfRange.error);
-    const noTurnstile = await gqlRaw('mutation($g: ID!) { startMixedSession(groupId: $g, participantId: "e2e-bot") { sessionId } }', { g: run.groupId });
+    const noTurnstile = await gqlRaw(start, { g: run.groupId, p: 'e2e-bot', c: run.codes[5] });
     check('Starting without Turnstile rejected (REQ-100)', true, /Turnstile verification required/.test(noTurnstile.error ?? ''));
     // BUG-016: a hand-written cookie used to pass the bot check
     const FORGED = { cookie: 'turnstile_verified=true' };
     const forgedStatus = await (await fetch(`${BASE_URL}/api/turnstile/status`, { headers: FORGED })).json();
     check('Forged turnstile_verified=true cookie not verified (REQ-102.1)', false, forgedStatus.verified);
-    const forged = await gqlRaw('mutation($g: ID!) { startMixedSession(groupId: $g, participantId: "e2e-forger") { sessionId } }', { g: run.groupId }, FORGED);
+    const forged = await gqlRaw(start, { g: run.groupId, p: 'e2e-forger', c: run.codes[5] }, FORGED);
     check('Starting with a forged Turnstile cookie rejected (REQ-102.1)', true, /Turnstile verification required/.test(forged.error ?? ''));
+    // REQ-420.14: the server checks the code again when the first scenario is entered
+    const noCode = await gqlRaw(start, { g: run.groupId, p: 'e2e-no-code' }, PARTICIPANT);
+    check('Starting a paired session without a code rejected (CODE_REJECTED:INVALID)', true, /CODE_REJECTED:INVALID/.test(noCode.error ?? ''));
+    const unknown = await gqlRaw(start, { g: run.groupId, p: 'e2e-unknown-code', c: 'ZZZZ-ZZZZ' }, PARTICIPANT);
+    check('Starting with an unknown code rejected (CODE_REJECTED:INVALID)', true, /CODE_REJECTED:INVALID/.test(unknown.error ?? ''));
+    check('Nothing created for those starts', 0, await col(SessionModel).countDocuments({ 'metadata.participantId': { $in: ['e2e-bot', 'e2e-forger', 'e2e-no-code', 'e2e-unknown-code'] } }));
     const noAdmin = await gqlRaw('query($g: ID!) { submissionsByGroup(groupId: $g) { _id email } }', { g: run.groupId });
     check('Participant emails without admin login rejected (REQ-408.8)', 'Unauthorized', noAdmin.error);
-    if (run.d) {
-      const reanswer = await gqlRaw('mutation($id: ID!, $sc: ID!) { saveSurveyAnswer(submissionId: $id, scenarioId: $sc, cooperationProbability: 0.9, responseTime: 3000) { _id } }',
-        { id: run.d.submissionId, sc: (await col(SubmissionModel).findOne({ participantId: D.participantId }))?.results?.[0]?.scenarioId }, PARTICIPANT);
-      check('Changing an answer of a completed submission rejected (REQ-402.4)', true, /ANSWER_LOCKED/.test(reanswer.error ?? ''));
-    }
+    const reanswer = await gqlRaw('mutation($id: ID!, $sc: ID!) { saveSurveyAnswer(submissionId: $id, scenarioId: $sc, cooperationProbability: 0.9, responseTime: 3000) { _id } }',
+      { id: run.submissionIdA, sc: (await col(SubmissionModel).findOne({ sessionId: run.sessionIdA }))?.results?.[0]?.scenarioId }, PARTICIPANT);
+    check('Changing an answer of a completed submission rejected (REQ-402.4)', true, /ANSWER_LOCKED/.test(reanswer.error ?? ''));
     // BUG-012: a completed submission cannot be completed again (would redirect the payment email)
     const complete = 'mutation($id: ID!, $q: [QuestionnaireAnswerInput!]!) { completeSurvey(submissionId: $id, registrationCode: "X", email: "attacker@example.com", questionnaire: $q) { _id } }';
     const before = await col(SubmissionModel).findOne({ sessionId: run.sessionIdA });
     const again = await gqlRaw(complete, { id: run.submissionIdA, q: expectedAnswers(QUESTIONNAIRE.map(() => 1)) }, PARTICIPANT);
     check('Completing a completed submission rejected (REQ-402.4, BUG-012)', true, /ALREADY_COMPLETED/.test(again.error ?? ''));
     const after = await col(SubmissionModel).findOne({ sessionId: run.sessionIdA });
-    check('A\'s email, answers and completedAt unchanged', JSON.stringify([before?.email, before?.questionnaire, before?.completedAt]),
-      JSON.stringify([after?.email, after?.questionnaire, after?.completedAt]));
-    const noAnswers = await gqlRaw('mutation($id: ID!) { completeSurvey(submissionId: $id, registrationCode: "X", email: "x@example.com") { _id } }',
+    check('A\'s email, code, answers and completedAt unchanged', JSON.stringify([before?.email, before?.registrationCode, before?.questionnaire, before?.completedAt]),
+      JSON.stringify([after?.email, after?.registrationCode, after?.questionnaire, after?.completedAt]));
+    const noAnswers = await gqlRaw('mutation($id: ID!) { completeSurvey(submissionId: $id, email: "x@example.com") { _id } }',
       { id: run.submissionIdA }, PARTICIPANT);
     check('Completing without the questionnaire rejected (REQ-416)', true, Boolean(noAnswers.error));
     const pid = 'e2e-no-consent';
-    const { startMixedSession: ns } = await gql('mutation($g: ID!, $p: String) { startMixedSession(groupId: $g, participantId: $p) { sessionId } }', { g: run.groupId, p: pid }, PARTICIPANT)
-      .catch(() => ({ startMixedSession: null }));
+    const { startMixedSession: ns } = await gql(start, { g: run.groupId, p: pid, c: run.codes[4] }, PARTICIPANT).catch(() => ({ startMixedSession: null }));
+    check('A valid unused code starts a session', true, Boolean(ns?.sessionId));
     if (ns) {
       const noConsent = await gqlRaw('mutation($s: ID!, $p: String) { startSurvey(sessionId: $s, participantId: $p) { _id } }', { s: ns.sessionId, p: pid }, PARTICIPANT);
       check('Starting a submission without consent rejected (REQ-417)', true, /CONSENT_REQUIRED/.test(noConsent.error ?? ''));
     }
   }, { needs: ['participantA'] });
 
-  await step('deleteSession', '12. Admin deletes a session from the list and from its page (EC-15)', async () => {
+  await step('deletePair', '12. Admin deletes a paired session from the list and from its page (EC-15)', async () => {
     ec('EC-15');
-    const createGroup = async (name) => (await gql(
-      'mutation($i: GroupConfigInput!, $n: String!) { createMixedGroup(input: $i, name: $n) { groupId } }',
-      { i: { maxK: 1, scenariosPerSession: STUDY.scenariosPerSession, targetSizePerScenario: 1, focalNode: 'KMT1', opponentNode: 'DPP4', sampleSize: 1 }, n: name },
-      { token: run.adminToken })).createMixedGroup.groupId;
+    const createPairApi = async (name, party) => (await gql('mutation($i: PairInput!) { createPair(input: $i) { pairId groupIds } }',
+      { i: { name, party, maxK: 1, scenariosPerSession: STUDY.scenariosPerSession, targetSizePerScenario: 1, codeCount: 2 } }, { token: run.adminToken })).createPair;
+    // One participant and one refused attempt, so every collection of the pair has rows to delete
+    const fill = async (p, key) => {
+      const code = formatCode((await col(CodeModel).findOne({ pairId: p.pairId }))._id);
+      await apiParticipant(p.groupIds[0], `e2e-delete-${key}`, { code, email: `del-${key}@example.com` });
+      await gql('mutation($g: ID!, $c: String!, $p: String) { checkCode(groupId: $g, code: $c, participantId: $p) }', { g: p.groupIds[0], c: 'ZZZZ-ZZZZ', p: `e2e-delete-${key}` }, PARTICIPANT);
+    };
     // Counted through the ids read before deleting: submissions carry no groupId
-    const snapshot = async (groupId) => {
-      const ids = (await sessionsOf(groupId)).map((s) => s._id);
+    const snapshot = async ({ pairId, groupIds }) => {
+      const ids = (await col(SessionModel).find({ groupId: { $in: groupIds } }).toArray()).map((s) => s._id);
       return async () => [
-        await col(SessionGroupModel).countDocuments({ _id: groupId }),
-        await col(SessionModel).countDocuments({ groupId }),
+        await col(PairModel).countDocuments({ _id: pairId }),
+        await col(SessionGroupModel).countDocuments({ _id: { $in: groupIds } }),
+        await col(SessionModel).countDocuments({ groupId: { $in: groupIds } }),
         await col(SubmissionModel).countDocuments({ sessionId: { $in: ids } }),
-        await col(ScenarioModel).countDocuments({ groupId }),
+        await col(ScenarioModel).countDocuments({ groupId: { $in: groupIds } }),
+        await col(CodeModel).countDocuments({ pairId }),
+        await col(CodeAttemptModel).countDocuments({ groupId: { $in: groupIds } }),
       ].join('/');
     };
-    const survivor = await createGroup('E2E delete survivor');
-    await apiParticipant(survivor, 'e2e-delete-survivor', { code: 'DEL-keep', email: 'del-keep@example.com' });
-    const survivorData = async () => (await snapshot(survivor))();
-    const start = (participantId) => gqlRaw('mutation($g: ID!, $p: String) { startMixedSession(groupId: $g, participantId: $p) { sessionId } }',
-      { g: survivor, p: participantId }, PARTICIPANT);
+    const SURVIVOR = 'E2E delete survivor';
+    const survivor = await createPairApi(SURVIVOR, 'KMT');
+    await fill(survivor, 'survivor');
+    const survivorData = await snapshot(survivor);
 
     const targets = [];
-    for (const [key, where, name] of [['list', 'List', 'E2E delete from list'], ['page', 'Session page', 'E2E delete from page']]) {
-      const groupId = await createGroup(name);
-      const participantId = `e2e-delete-${key}`;
-      await apiParticipant(groupId, participantId, { code: `DEL-${key}`, email: `del-${key}@example.com` });
-      const data = await snapshot(groupId);
-      targets.push({ key, where, name, groupId, participantId, data, before: await data() });
+    for (const [key, where, name, party] of [['list', 'List', 'E2E delete from list', 'KMT'], ['page', 'Session page', 'E2E delete from page', 'DPP']]) {
+      const p = await createPairApi(name, party);
+      await fill(p, key);
+      const data = await snapshot(p);
+      targets.push({ key, where, name, ...p, labels: party === 'KMT' ? ['國國', '國民'] : ['民民', '民國'], data, before: await data() });
     }
 
     const [first] = targets;
     for (const [who, auth] of [['no login', {}], ['a participant cookie only', PARTICIPANT], ['a forged admin token', { token: jwt.sign({ role: 'admin' }, 'not-the-server-secret') }]]) {
-      const refused = await gqlRaw('mutation($g: ID!) { deleteSessionGroup(groupId: $g) }', { g: first.groupId }, auth);
+      const refused = await gqlRaw('mutation($g: ID!) { deleteSessionGroup(groupId: $g) }', { g: first.groupIds[0] }, auth);
       check(`API delete with ${who} refused`, 'Unauthorized', refused.error);
     }
-    check('Data intact after the refused API calls (group/sessions/submissions/scenarios)', first.before, await first.data());
+    check('Data intact after the refused API calls (pairs/groups/sessions/submissions/scenarios/codes/attempts)', first.before, await first.data());
 
     const page = adminPage;
     run.activePage = page;
     const toasted = (text) => page.getByText(text).first().waitFor({ timeout: 15_000 }).then(() => true, () => false);
     for (const t of targets) {
-      const url = `${BASE_URL}/admin/view/batch${t.key === 'page' ? `/${t.groupId}` : ''}`;
-      await page.goto(url);
-      await settle(page);
-      const row = page.locator('tr', { hasText: t.name });
-      const trigger = t.key === 'list' ? row.getByRole('button', { name: 'Delete', exact: true }) : button(page, 'Delete Session');
+      const url = `${BASE_URL}/admin/view/batch${t.key === 'page' ? `/${t.groupIds[0]}` : ''}`;
+      const names = t.labels.map((l) => `${t.name}・${l}`);
+      const open = async () => {
+        await page.goto(url);
+        await settle(page);
+        // The session page names both sessions once the codes panel has loaded
+        if (t.key === 'page') await page.getByRole('region', { name: 'Paired codes' }).waitFor({ timeout: 15_000 });
+      };
+      await open();
+      const rows = page.locator('tr', { hasText: t.name });
+      const trigger = t.key === 'list' ? rows.getByRole('button', { name: 'Delete', exact: true }) : button(page, 'Delete Session');
       /** Click the delete button and answer its window.confirm; returns the dialog text. */
       const press = async (accept) => {
         let message = '';
@@ -1048,8 +1350,17 @@ async function journey() {
         await page.waitForTimeout(700);
         return message;
       };
-      check(`${t.where}: filled session ready to delete (group/sessions/submissions/scenarios)`, true, /^1\/1\/1\/[1-9]\d*$/.test(t.before));
-      check(`${t.where}: the device is refused elsewhere before deleting (REQ-313.1)`, true, /ALREADY_PARTICIPATED/.test((await start(t.participantId)).error ?? ''));
+      check(`${t.where}: filled pair ready to delete (pairs/groups/sessions/submissions/scenarios/codes/attempts)`, true, /^1\/2\/1\/1\/[1-9]\d*\/2\/1$/.test(t.before));
+      if (t.key === 'list') {
+        // REQ-420.3: one row per pair — badge, a partner per session, a View per session, one Delete
+        const text = (await rows.innerText()).replace(/\s+/g, ' ');
+        check('List: the pair is one row', 1, await rows.count());
+        check('List row: 配對 國國 + 國民, partners 國國 國民黨 and 國民 民進黨', 'true/true/true',
+          `${text.includes('配對 國國 + 國民')}/${text.includes('國國 國民黨')}/${text.includes('國民 民進黨')}`);
+        check('List row: View 國國, View 國民, one Delete', '1/1/1',
+          `${await rows.getByRole('button', { name: 'View 國國' }).count()}/${await rows.getByRole('button', { name: 'View 國民' }).count()}/${await rows.getByRole('button', { name: 'Delete', exact: true }).count()}`);
+        check('List row: the pair\'s name without the session suffix', false, text.includes(`${t.name}・`));
+      }
 
       await page.evaluate(() => localStorage.setItem('token', 'invalid-token'));
       await press(true);
@@ -1058,11 +1369,11 @@ async function journey() {
       check(`${t.where}: invalid login changes nothing`, t.before, await t.data());
       await shot(page, `delete-${t.key}-refused`, `${t.where}: delete with an invalid admin token — login page, nothing deleted`);
       await page.evaluate((token) => localStorage.setItem('token', token), run.adminToken);
-      await page.goto(url);
-      await settle(page);
+      await open();
 
       const message = await press(false);
-      check(`${t.where}: confirmation names the session and warns it cannot be undone`, true, message.includes(t.name) && message.includes('cannot be undone'));
+      check(`${t.where}: the confirmation names both sessions of the pair and warns it cannot be undone (REQ-420.4)`, true,
+        names.every((n) => message.includes(n)) && message.includes('cannot be undone'));
       check(`${t.where}: Cancel changes nothing`, t.before, await t.data());
       check(`${t.where}: Cancel stays on the page`, url, page.url());
       await shot(page, `delete-${t.key}-before`, `${t.where}: the delete button (after Cancel, nothing changed)`);
@@ -1073,13 +1384,120 @@ async function journey() {
       if (t.key === 'page') await page.waitForURL(`${BASE_URL}/admin/view/batch`);
       await settle(page);
       check(`${t.where}: ends on the session list`, '/admin/view/batch', pathOf(page));
-      check(`${t.where}: the session left the list`, 0, await row.count());
-      check(`${t.where}: the other session is still listed`, 1, await page.locator('tr', { hasText: 'E2E delete survivor' }).count());
-      check(`${t.where}: group, sessions, submissions and scenarios removed`, '0/0/0/0', await t.data());
-      check(`${t.where}: the other session's data untouched`, others, await survivorData());
-      await shot(page, `delete-${t.key}-after`, `${t.where}: after confirming — success toast, the session is gone`);
-      check(`${t.where}: the device can take part again (REQ-313.1)`, null, (await start(t.participantId)).error);
+      check(`${t.where}: the pair's row left the list`, 0, await rows.count());
+      check(`${t.where}: the other pair is still listed, one row`, 1, await page.locator('tr', { hasText: SURVIVOR }).count());
+      check(`${t.where}: pair, sessions, submissions, scenarios, codes and attempts removed`, '0/0/0/0/0/0/0', await t.data());
+      check(`${t.where}: the other pair's data untouched`, others, await survivorData());
+      await shot(page, `delete-${t.key}-after`, `${t.where}: after confirming — success toast, both sessions of the pair are gone`);
     }
+  }, { needs: ['participantA'] });
+
+  await step('ownTarget', '13. Each session of a pair collects its own target (EC-23…EC-25)', async () => {
+    // A throwaway pair small enough that four visits fill a session: 18 scenarios, 5 per participant, target 1
+    const NAME = 'E2E own target';
+    const TOTAL = STUDY.expectedScenarios;
+    const pair = (await gql('mutation($i: PairInput!) { createPair(input: $i) { pairId groupIds } }',
+      { i: { name: NAME, party: 'KMT', maxK: 1, scenariosPerSession: STUDY.scenariosPerSession, targetSizePerScenario: 1, codeCount: 6 } }, { token: run.adminToken })).createPair;
+    const [gg, gm] = pair.groupIds; // 國國, 國民
+    const codes = (await col(CodeModel).find({ pairId: pair.pairId }).sort({ _id: 1 }).toArray()).map((c) => formatCode(c._id));
+    const device = (i) => `e2e-own-${i + 1}`;
+    const take = (groupId, i) => apiParticipant(groupId, device(i), { code: codes[i], email: `own-${i + 1}@example.com` });
+    const statusOf = async (groupId, i) => (await gql('mutation($g: ID!, $c: String!, $p: String) { checkCode(groupId: $g, code: $c, participantId: $p) }', { g: groupId, c: codes[i], p: device(i) }, PARTICIPANT)).checkCode;
+    const sessionOf = (groupId, i) => col(SessionModel).findOne({ groupId, 'metadata.code': normalizeCode(codes[i]) });
+    const positions = async (groupId, i) => poolOrder(await sessionOf(groupId, i));
+    const statuses = async () => (await Promise.all([gg, gm].map((_id) => col(SessionGroupModel).findOne({ _id })))).map((g) => g?.status).join('/');
+    const progressDb = async () => `國國 ${await progressOf(gg, 1, TOTAL)}% 國民 ${await progressOf(gm, 1, TOTAL)}%`;
+
+    const page = adminPage;
+    run.activePage = page;
+    const panel = page.getByRole('region', { name: 'Paired codes' });
+    const figure = (name) => panel.getByRole('group', { name, exact: true });
+    const tile = async (name) => Number((await figure(name).innerText()).match(/\d+/)?.[0]);
+    const figures = async (...names) => { const out = []; for (const name of names) out.push(await tile(name)); return out.join('/'); };
+    const bars = (text) => text.replace(/\s+/g, ' ').match(/國國 \d+% 國民 \d+%/)?.[0];
+    const progressShown = async () => bars(await figure('Progress').innerText());
+    const openPanel = async () => {
+      await page.goto(`${BASE_URL}/admin/view/batch/${gg}`);
+      await settle(page);
+      await panel.waitFor({ timeout: 15_000 });
+    };
+
+    ec('EC-23');
+    const first = [];
+    for (let i = 0; i < 4; i++) first.push(await take(gg, i));
+    await openPanel();
+    check('Codes 1–4 completed 國國 only. Panel: paired 0 / waiting 4 / unused 2 / suggested 0 (REQ-420.29)', '0/4/2/0', await figures('Paired', 'Waiting', 'Unused', 'Suggested'));
+    check('Panel: 國國 is full on its own, 國民 has nothing (REQ-420.24, .37)', '國國 100% 國民 0%', await progressShown());
+    check('… the same counted from the database', '國國 100% 國民 0%', await progressDb());
+    const answers = (await col(ScenarioModel).find({ groupId: gg }).toArray()).map((x) => x.responseCount);
+    check('國國 holds 20 answers on 18 scenarios — 2 above target — and progress is still 100% (capped per scenario)', '20/2',
+      `${answers.reduce((a, k) => a + k, 0)}/${answers.filter((k) => k > 1).length}`);
+    check('DB: 國國 completed, 國民 still active — each session on its own (REQ-420.37)', 'completed/active', await statuses());
+    check('The completed 國國 still takes a new code: code 5 → FIRST (REQ-420.18)', 'FIRST', await statusOf(gg, 4));
+    await shot(page, 'own-target-one-session', 'Every code holder took only 國國: 國國 100% and completed, 國民 0%; 4 waiting, nothing suggested (EC-23)');
+    await page.goto(`${BASE_URL}/admin/view/batch`);
+    await settle(page);
+    const row = page.locator('tr', { hasText: NAME });
+    await row.first().waitFor({ timeout: 15_000 });
+    check('Session list: the pair\'s row has one bar per session (REQ-420.3)', '國國 100% 國民 0%', bars(await row.first().innerText()));
+    await shot(page, 'own-target-list', 'Session list: 「E2E own target」 shows 國國 100% and 國民 0% (EC-23)');
+
+    ec('EC-25');
+    check('Code 1 comes back for 國民 → SECOND', 'SECOND', await statusOf(gm, 0));
+    await take(gm, 0);
+    // The button is EC-22's; here the admin API marks code 1's 國國 visit invalid
+    await gql('mutation($id: ID!) { invalidateSubmission(submissionId: $id, isInvalid: true) { _id } }', { id: first[0].submissionId }, { token: run.adminToken });
+    const answered = new Set((await Promise.all([1, 2, 3].map((i) => positions(gg, i)))).flat());
+    const short = [...Array(TOTAL).keys()].filter((i) => !answered.has(i));
+    await openPanel();
+    check('Panel: code 1 is voided and no longer paired (REQ-420.8)', '1/0', await figures('Voided', 'Paired'));
+    check('國民 keeps the voided code\'s valid visit — 5 of 18 = 27%; 國國 = the database (REQ-420.27)', `國國 ${await progressOf(gg, 1, TOTAL)}% 國民 27%`, await progressShown());
+    check(`國國 lost the voided answers: ${short.length} pool positions without an answer, below 100%`, true, short.length >= 3 && short.length <= 5 && (await progressOf(gg, 1, TOTAL)) < 100);
+    check('DB: 國國 is active again (REQ-420.37)', 'active/active', await statuses());
+    await shot(page, 'own-target-voided', 'Code 1\'s 國國 visit marked invalid after it completed both: voided, 國民 keeps its 27%, 國國 below 100% and active again (EC-25)');
+    await take(gg, 4);
+    const refill = await positions(gg, 4);
+    check(`Code 5's first visit gets every position that became short in 國國 (REQ-420.22)`, short.join(','), short.filter((i) => refill.includes(i)).join(','));
+    await openPanel();
+    check('國國 is full again; 國民 unchanged', '國國 100% 國民 27%', await progressShown());
+    check('DB: 國國 completed again', 'completed/active', await statuses());
+
+    ec('EC-24');
+    if (REMOTE) {
+      observe('Not run on a remote server', 'the run would have to move completion times in the remote database');
+      ec(null);
+      return;
+    }
+    // Time passes: codes 2–5 completed 國國 only; their completion moves 15 days back (the return window is 14)
+    const once = (await Promise.all([1, 2, 3, 4].map((i) => sessionOf(gg, i)))).map((x) => String(x._id));
+    await col(SubmissionModel).updateMany({ sessionId: { $in: once } }, { $set: { completedAt: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000) } });
+    await openPanel();
+    check('15 days later, codes 2–5 never came back. Panel: lapsed 4 / waiting 0 (REQ-420.26)', '4/0', await figures('Lapsed', 'Waiting'));
+    check('The 國國 they completed still counts; 國民 unchanged (REQ-420.24, .27)', '國國 100% 國民 27%', await progressShown());
+    check('Suggested: 13 positions short in 國民 → ⌈13 ÷ 5⌉ = 3 codes, minus 1 unused = 2 (REQ-420.29)', 2, await tile('Suggested'));
+    await click(panel.locator('summary', { hasText: 'Codes (' }));
+    check('「Codes to add」starts at the suggestion', '2', await page.getByLabel('Codes to add').inputValue());
+    await shot(page, 'own-target-lapsed', '15 days later: 4 lapsed, 國國 still 100%, 國民 27%, 2 codes suggested and pre-filled (EC-24)');
+    await click(button(page, 'Add Codes'));
+    await panel.getByText('8 codes').first().waitFor({ timeout: 15_000 });
+    check('After adding them: 8 codes stored, nothing more suggested', '8/0', `${await col(CodeModel).countDocuments({ pairId: pair.pairId })}/${await tile('Suggested')}`);
+    check('A lapsed code may still come back: code 2 on 國民 → SECOND (REQ-420.28)', 'SECOND', await statusOf(gm, 1));
+    await take(gm, 1);
+    const have = new Set([...await positions(gm, 0), ...await positions(gm, 1)]);
+    check('Code 6, a replacement, starts with 國民 → FIRST', 'FIRST', await statusOf(gm, 5));
+    await take(gm, 5);
+    const replacement = await positions(gm, 5);
+    check(`The replacement's first visit gets only positions 國民 does not have yet (${have.size} taken)`, '5/0', `${replacement.length}/${replacement.filter((i) => have.has(i)).length}`);
+    await take(gg, 5);
+    await openPanel();
+    check('Panel: codes 2 and 6 paired, 3 still lapsed, 1 voided', '2/3/1', await figures('Paired', 'Lapsed', 'Voided'));
+    check('國民 has 15 of 18 = 83%; 國國 stays 100% (REQ-420.37)', '國國 100% 國民 83%', await progressShown());
+    check('… the same counted from the database', '國國 100% 國民 83%', await progressDb());
+    const extra = (await col(ScenarioModel).find({ _id: { $in: (await sessionOf(gg, 5)).scenarioIds } }).toArray()).map((x) => x.responseCount);
+    check('The replacement also took 國國, which was full: each of its 5 scenarios there now has ≥ 2 answers, above target', true, extra.length === 5 && extra.every((k) => k >= 2));
+    check('DB: 國國 completed, 國民 still active', 'completed/active', await statuses());
+    await shot(page, 'own-target-topped-up', 'A lapsed code returned and a replacement took both sessions: 2 paired, 國民 83%, 國國 still 100% (EC-24)');
+    ec(null);
   }, { needs: ['participantA'] });
 
   await deviceC.close();
@@ -1159,7 +1577,7 @@ async function writeReport() {
   </style></head><body>
   <h1>E2E full-flow report${MOBILE ? ' — phone (390×844)' : ''}</h1>
   ${MOBILE ? '<div class="muted">Participants on an emulated phone: 390×844, touch, Android Chrome. The admin console stays on desktop (NFR-8.3).</div>' : ''}
-  <div class="muted">Admin launch → invite link → participant survey → debrief → payment ledger, plus edge cases (NFR-8, NFR-8.1)</div>
+  <div class="muted">Admin creates a pair → invite link and code → survey → debrief → second visit → payment ledger, plus edge cases (NFR-8, NFR-8.1)</div>
   <div class="banner ${passed ? 'pass' : 'failb'}">${passed ? 'PASS' : 'FAIL'} — ${realChecks.filter((c) => c.pass).length}/${realChecks.length} checks passed · ${observations.length} observations</div>
 
   <h2>Roadmap</h2>
@@ -1172,8 +1590,8 @@ async function writeReport() {
   <tr><th>Run</th><td>${esc(run.startedAt.toLocaleString('zh-TW', { hour12: false }))} · ${((Date.now() - run.startedAt) / 1000).toFixed(0)} s</td></tr>
   <tr><th>Code</th><td>${esc(git('rev-parse', '--short', 'HEAD'))}${git('status', '--porcelain') ? ' (uncommitted changes)' : ''}</td></tr>
   <tr><th>Payment settings</th><td>1 點 = NT$${POINT_TO_NTD} · participation fee NT$${PARTICIPATION_FEE_NTD} · range NT$${MIN_TOTAL_NTD}–${MAX_TOTAL_NTD}</td></tr>
-  <tr><th>Study</th><td>focal ${STUDY.focalNode}, partner ${STUDY.opponentNode}, max k ${STUDY.maxK}, ${STUDY.scenariosPerSession} scenarios/participant, target ${STUDY.targetSizePerScenario}/scenario → ${STUDY.expectedScenarios} scenarios</td></tr>
-  <tr><th>Group</th><td><code>${esc(run.groupId)}</code></td></tr>
+  <tr><th>Study</th><td>paired study: participants 國民黨 (sessions 國國 + 國民), ${STUDY.codes} codes, max k ${STUDY.maxK}, ${STUDY.scenariosPerSession} scenarios/participant, target ${STUDY.targetSizePerScenario}/scenario → ${STUDY.expectedScenarios} scenarios</td></tr>
+  <tr><th>Sessions</th><td>國國 <code>${esc(run.groupId)}</code> · 國民 <code>${esc(run.otherGroupId)}</code></td></tr>
   <tr><th>Participant A</th><td>submission <code>${esc(run.submissionIdA)}</code> · code ${A.code} · ${A.email} · answers ${A.sliders.join('/')}%</td></tr>
   <tr><th>Payout</th><td><strong>NT$${esc(z)}</strong> (round ${run.draw ? run.draw.round + 1 : '?'}, ${esc(run.draw?.realisedPoints)} 點)</td></tr>
   <tr><th>Steps</th><td>${steps.map((s) => `${badge[s.status]} ${esc(s.title)}`).join('<br>')}</td></tr>
@@ -1203,7 +1621,7 @@ async function writeReport() {
   </section>`).join('')}
 
   <h2 class="step">Payment ledger (final export)</h2>
-  ${run.ledger ? `<p>${esc(run.ledger.file)} · ${run.ledger.rows.length} row(s). Participant B (incomplete) and the invalidated duplicate are not listed. The export before invalidation is kept as <code>payments-1-before-invalidation.csv</code>.</p>
+  ${run.ledger ? `<p>${esc(run.ledger.file)} · ${run.ledger.rows.length} row(s). Participant B (incomplete) and C (marked invalid, EC-22) are not listed. The export before invalidation is kept as <code>payments-1-before-invalidation.csv</code>.</p>
   <table class="ledger"><tr>${run.ledger.header.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>${run.ledger.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>` : '<p class="muted">Not exported.</p>'}
 
   <h2>Known issues</h2>
@@ -1219,7 +1637,7 @@ async function writeReport() {
     steps: steps.map(({ id, title, status, error, checks, shots }) => ({ id, title, status, error, checks, shots })),
     edgeCases: EDGE_CASES.map(([id, title, expected]) => ({ id, title, expected, ...edgeCaseResult(id) })),
     roadmap: ROADMAP, trail, debriefZ: z, draw: run.draw ?? null, recomputedPoints: run.recomputedPoints ?? null,
-    groupId: run.groupId, submissionIdA: run.submissionIdA, target: REMOTE ? BASE_URL : null, signedCookie: Boolean(SIGNED_COOKIE),
+    groupId: run.groupId, otherGroupId: run.otherGroupId, submissionIdA: run.submissionIdA, target: REMOTE ? BASE_URL : null, signedCookie: Boolean(SIGNED_COOKIE),
     ledger: run.ledger ? { file: run.ledger.file, header: run.ledger.header, rows: run.ledger.rows } : null,
     pairingLine: pairingLine.trim(),
   }, null, 1));

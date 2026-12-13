@@ -17,6 +17,8 @@ const scenarioSchema = new mongoose.Schema(
     // 特定狀態（此 scenario 的條件）
     edgeStates: { type: Map, of: String, required: true }, // edgeId → 'give' | 'not give'
     scenarioIndex: { type: Number, required: true },        // 在原始 design matrix 中的位置（必填）
+    // REQ-420.23/.36: position in the group's pool; equal in both sessions of a pair = same edges and states
+    poolIndex: { type: Number, required: false },
     
     // 所有權（可追溯性）
     groupId: { type: String, required: false, default: null },     // 哪個 SessionGroup 創建的

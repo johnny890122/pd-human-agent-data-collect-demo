@@ -8,16 +8,14 @@ export function generateTrianglePositions(
   decisionMakerId: AgentId,
   shuffle: boolean = true
 ): Record<AgentId, { x: number; y: number }> {
+  // REQ-409.7: a large triangle (using the empty band at the top) so the short arrows to 您 have room
   const TRIANGLE_VERTICES: { x: number; y: number }[] = [
-    { x: 60, y: 139 },
-    { x: 340, y: 139 },
-    { x: 200, y: 381 },
+    { x: 50, y: 55 },
+    { x: 370, y: 55 },
+    { x: 210, y: 410 },
   ];
 
-  const centroid = {
-    x: Math.round(TRIANGLE_VERTICES.reduce((s, v) => s + v.x, 0) / 3),
-    y: Math.round(TRIANGLE_VERTICES.reduce((s, v) => s + v.y, 0) / 3),
-  };
+  const centroid = { x: 210, y: 180 }; // where 您 sits (not the true centroid: more room above the bottom node)
 
   const others = AGENT_IDS.filter(id => id !== decisionMakerId) as AgentId[];
   const shuffledOthers = shuffle 

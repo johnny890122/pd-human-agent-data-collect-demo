@@ -1831,6 +1831,7 @@ This complete solution ensures data flows correctly: Database → Resolver → G
 | REQ-406          | `COLORS.rolePartnerHighlight` token in `constants.ts`; three color references in `NetworkGraph.tsx` (ring stroke, glow aura, badge fill)                                                                                                                            | 📋 Planned (Phase 34)       |
 | REQ-408          | `utils/payment.js`; `Submission.realisedPoints`/`payoutNtd`; `drawRealisedRound` persistence + backfill; `requireAdmin` + `submissionsByGroup`; `SurveyOutro` load/error flow and payment card; `SurveyIntro` step 7; `GroupDetailView` Export Payments | ✅ Complete (Phase 41)      |
 | REQ-409          | `GraphLegend` in `SurveyShared.tsx`; captions in `SurveyIntro.tsx`; "?" marker + graph cap in `NetworkGraph.tsx`; scenario grid + legend in `SurveyView.tsx`                                                                                                    | ✅ Complete (Phase 42)      |
+| REQ-409.7        | `routes` memo in `NetworkGraph.tsx` (lanes, arrow ends, label spots); `generateTrianglePositions` in `SurveyShared.tsx`; `scripts/graph-gallery/`                                                                                                     | ✅ Complete (Phase 80)      |
 | NFR-7, REQ-409.4 | `scripts/irb-shots/` (fixture, shot list, capture, report); `docs/irb/figures.md`                                                                                                                                                                                     | ✅ Complete (Phases 40, 43) |
 
 ---
@@ -4188,3 +4189,75 @@ Asked for 2026-12-13: the Phase 78 rule is checked end to end, not only by unit 
 - **EC-24** (local runs only) — the completion times of codes 2–5 are moved 15 days back in the database (the window is 14). Panel: lapsed 4, waiting 0, progress unchanged (國國 100%, 國民 27%), suggested 2 = ⌈13 short ÷ 5⌉ − 1 unused;「Codes to add」shows 2; adding them → 8 codes, suggested 0. Code 2 returns (`SECOND`) → paired 1, lapsed 3, 國民 55%. Code 6 (a replacement) starts with 國民: its 5 pool positions are disjoint from those 國民 already has → 國民 83%; then 國國 → paired 2, 國國 still 100%, every one of its 國國 scenarios has ≥ 2 answers. A remote run records an observation instead: the e2e writes nothing to a remote database.
 - **Helper**: `progressOf(groupId, target, total)` moves to module level (step 8 used a local copy) — completed, valid answers per scenario, capped at the target, floored like the pages.
 - **Report**: three rows in the edge-case catalogue; a roadmap stage「Each session collects its own target」(step 13).
+
+## Phase 80 — Arrow routing on the network graph (REQ-409.7)
+
+Reported 2026-12-13 by the research assistant (questions 2, 8, 13: arrows that loop around 「您」). Investigated with a gallery that draws every graph a participant can see with the real component and measures it (below). Scope decided 2026-12-14: 1–4 visible arrows.
+
+### Why the arrows looped
+
+- `NetworkGraph` ran a d3-force simulation over **all 12 possible arrows plus the decision line**, shown or not, and drew each arrow as a quadratic curve through a point twice as far from the midpoint as the simulated label. Visible arrows were pushed around by invisible ones; the short arrows to 「您」 (about 160 units between centres) came out 2.4–3.6× longer than the straight line.
+- The result depended on the order of `ALL_EDGES`, so swapping the two look-alike 國民黨 nodes changed the picture.
+- Arrowheads stopped at the avatar circle (r + 2), which is inside the name badge for any arrow arriving from below; the heads are drawn above the nodes, so they covered the name.
+
+### Node positions (`generateTrianglePositions`, `SurveyShared.tsx`)
+
+| | Before | After |
+|---|---|---|
+| Three corners | (60, 139), (340, 139), (200, 381) | (50, 55), (370, 55), (210, 410) |
+| 「您」 | centroid (200, 220) | (210, 180) |
+
+The viewBox (−20 −20 460 480) is unchanged; the top band that was empty is used. The 138-wide partner badge at x = 50 still fits (−19…119). Shuffling over the corners is unchanged.
+
+### Routing (`routes` memo in `NetworkGraph.tsx`, replaces the force simulation; `d3` import removed)
+
+Inputs: node positions, the shown arrows (`scenario.activeEdgeIds` in survey mode, else `setup.activeEdgeIds`) and the decision line, which **always counts as shown** so nothing moves when it appears (reveal phase → decision phase). Everything is computed from these alone: the same question always gives the same picture.
+
+1. **Shape.** Each arrow is a quadratic curve through `midpoint + n · off`, `n` the unit right-hand normal of source → target.
+   - Arrows to or from 「您」 (spokes): `off = 0`, straight.
+   - Arrows between the other three: `off = ±56` towards the side away from 「您」 — a shallow arc on the outside of the triangle.
+   - The decision line when the partner's arrow to 「您」 is not shown: straight, unless step 4's stretch is empty. That happens with the partner at a top corner: the 92-wide label does not fit between 「您」 and the arrowhead, which stops at the partner's wide badge. It then bows like a lane (`side × 64`) and its side joins step 2's search. Decided once per question from the positions and the shown arrows, so it is the same in both phases.
+   - Both directions shown (a two-way pair): each lane adds `side × 44` (outer arrows) or `side × 64` (the partner ↔ 「您」 pair, so the 未決策 label and the partner's label fit side by side on the short spoke). Both lanes take the same `side`, so they sit on opposite sides of the line and cannot cross.
+2. **Lane side.** `side` is +1 (both lanes keep right) or −1 (both keep left) per pair. All combinations of the shown pairs are tried (at most 3 pairs for 4 arrows + the decision line, so ≤ 8) and the one whose labels fit best (step 4's cost) wins; ties keep right.
+3. **Arrow ends.**
+   - Start: where the curve leaves the source circle (r), under the node as before.
+   - End: the last point at least 5 units outside **both** the target circle (r + 2) and its name badge (`y + 18 … y + 44`, width 118 for 「您」, 138 for the partner, 72 otherwise). Found by bisection on the curve.
+   - The arrow-tip layer draws from 0.02 before the end, as before.
+4. **Labels (pills).**
+   - Footprint: 68 × 30; the decision label is counted as 92 × 30, its ◀ ▶ drag hints included.
+   - Allowed stretch of the curve: from where the pill clears the source node (circle and badge, 2 units) to where its centre is ≥ 55 from the arrow tip, it stays 2 units off the arrowhead triangle (the marker: tip 2 past the end, base 20 back, 16 wide) and it clears the target node.
+   - Preferred spot: the middle of the stretch, or 30% from the source end for a two-way lane, so the two labels of a pair sit apart. 13 candidate spots along the stretch.
+   - Cost of a choice of spots:
+     - +1 for each sampled point of another shown arrow under a pill (49 points per arrow).
+     - +100 for a pill on any node.
+     - +100 plus the overlap depth for two overlapping pills.
+     - +rank/100 for not taking the preferred spot.
+   - Every pill starts at its preferred spot. If anything overlaps (cost ≥ 1), every pair of pills tries every pair of spots, keeping the cheapest; up to 3 rounds. ≤ 5 pills × 13 spots, so this is cheap, and it runs only when something overlaps.
+   - The 「?」 reveal marker sits at the pill's spot, as before.
+5. **Rendering.** The layers and their order are unchanged. The edge paths, decision path, pills, decision bubble and arrow tips read `routes[id]` (`start`, `cp`, `end`, `nearEnd`, `pill`) instead of recomputing the curve in three places. Decision dragging still projects the pointer onto the straight segment between the two centres.
+
+Not changed: colours, badges, glow, the reveal interaction, the decision bubble's look and value mapping, admin mode (it uses the same routing with its own `activeEdgeIds`).
+
+### Verification — graph gallery (`scripts/graph-gallery/`)
+
+- `index.html` + `gallery.tsx` render `NetworkGraph` for the 6 arrangements (`PERMS`, the partner in each corner, the two 國民黨 swapped) × every set of k = 1…4 arrows from the 9 a participant can see (none from 「您」), with the decision line. The geometry actually drawn is read back from the SVG: 61 points per path and the pill centres. `?compare=` draws hand-picked scenarios (the three reported ones).
+- `capture.mjs` starts Vite and screenshots:
+  - contact sheets: `sweep/k<k>-<n>.png`, 64 per sheet;
+  - the single arrows: `single-edges.png`;
+  - the reported scenarios: `compare-reported*.png`.
+- It then measures every graph and writes `report.json`. A problem is any of:
+
+  | Problem | Definition |
+  |---|---|
+  | loop | Leaves or enters more than 75° off the chord |
+  | cross | Two arrows intersect away from the nodes |
+  | arrowOnBadge | The arrowhead triangle (tip, two base corners) is inside the target's badge |
+  | bubbleOnOwnArrow | An arrowhead triangle corner is inside the arrow's own pill |
+  | throughNode | An arrow passes over a third node |
+  | bubbleOnNode | A pill touches an avatar or badge |
+  | bubbleOverlap | Two pills overlap |
+  | bubbleOnOtherEdge | A pill lies on another arrow |
+
+  `selfCheck()` asserts the geometry helpers.
+- `GALLERY_KMAX` (default 4) sets the largest k.
+- Results go to `test-results/graph-gallery/`, which is gitignored.

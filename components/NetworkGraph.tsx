@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import * as d3 from 'd3';
 import { AGENTS, ALL_EDGES, COLORS, RADIUS } from '../constants';
 import { AgentId, Session, Scenario } from '../types';
-import { clamp, distance, getBezierPoint, projectPointToSegmentT, findBezierTFromStart, findBezierTFromEnd } from '../utils/math';
+import { clamp, distance, getBezierPoint, projectPointToSegmentT, findBezierTFromStart } from '../utils/math';
 
 interface NetworkGraphProps {
   mode: 'admin' | 'survey';
@@ -135,113 +134,136 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
   const groupAColor = COLORS.kmt;
   const groupBColor = COLORS.dpp;
 
-  // Precompute uncollided control points for edges
-  const edgeControlPoints = React.useMemo(() => {
-    // 1. Define nodes for simulation (one for each possible edge, plus fixed nodes)
-    const simNodes = ALL_EDGES.map(edge => {
-      const start = positions[edge.source];
-      const end = positions[edge.target];
-      const mx = (start.x + end.x) / 2;
-      const my = (start.y + end.y) / 2;
-      const dx = end.x - start.x;
-      const dy = end.y - start.y;
-      const dist = distance(start, end) || 1;
-
-      // Starting "Label center" position (midpoint of a default arc)
-      // offset is the label-center displacement; control point = 2*label - midpoint
-      const offset = 40;
-      const initLx = mx - (dy / dist) * offset;
-      const initLy = my + (dx / dist) * offset;
-
-      return {
-        id: edge.id,
-        isControl: true,
-        x: initLx,
-        y: initLy,
-        initLx, initLy,
-        mx, my, // store midpoint for back-calculation
-        vx: 0, vy: 0,
-      };
-    });
-
-    if (setup.focalNode && setup.opponentNode) {
-      const start = positions[setup.focalNode];
-      const end = positions[setup.opponentNode];
-      if (start && end) {
-        const mx = (start.x + end.x) / 2;
-        const my = (start.y + end.y) / 2;
-        simNodes.push({
-          id: 'decision-edge',
-          isControl: true,
-          x: mx,
-          y: my,
-          initLx: mx,
-          initLy: my,
-          mx, my,
-          vx: 0, vy: 0,
-        });
-      }
-    }
-
-
-    const fixedNodes = (Object.keys(positions) as AgentId[]).map(id => {
-      const pos = positions[id];
-      return {
-        id,
-        isControl: false,
-        x: pos.x,
-        y: pos.y,
-        fx: pos.x,
-        fy: pos.y,
-        initLx: pos.x,
-        initLy: pos.y,
-      };
-    });
-
-    const allNodes = [...simNodes, ...fixedNodes] as any[];
-
-    // 2. Setup simulation
-    // - Weak restoration lets control points spread freely to avoid overlap
-    // - Global charge repulsion pushes all control points apart
-    // - Collision prevents close-range overlap with other control points and nodes
-    // - Boundary force constrains P1 = 2*L - M (bezier control point) within viewBox
-    //   Applied to L with 0.5× factor because dP1/dL = 2 (P1 moves twice as far as L)
-    const vbXMin = -10, vbXMax = 430, vbYMin = -10, vbYMax = 450;
-    const boundaryForce = (alpha: number) => {
-      for (const node of allNodes as any[]) {
-        if (!node.isControl) continue;
-        const p1x = 2 * node.x - node.mx;
-        const p1y = 2 * node.y - node.my;
-        if (p1x < vbXMin) node.vx += (vbXMin - p1x) * 0.5 * 0.8 * alpha;
-        if (p1x > vbXMax) node.vx -= (p1x - vbXMax) * 0.5 * 0.8 * alpha;
-        if (p1y < vbYMin) node.vy += (vbYMin - p1y) * 0.5 * 0.8 * alpha;
-        if (p1y > vbYMax) node.vy -= (p1y - vbYMax) * 0.5 * 0.8 * alpha;
-      }
+  // Edge routing (REQ-409.7, design Phase 80). Fixed rules instead of a force simulation, so a
+  // question always gets the same picture: arrows to/from 您 are straight, the others bow away from
+  // 您, both directions between two people become two lanes, arrow tips stop outside the target's
+  // name badge, and each label takes the free spot nearest its preferred one. The decision edge
+  // counts as shown from the start, so nothing moves when it appears.
+  const OUT = 56;          // outward bow of the outer edges (control-point offset)
+  const LANE = 44;         // two-way lane split, outer edges
+  const SPOKE_LANE = 64;   // two-way lane split, partner ↔ 您 (room for both labels on the short spoke)
+  const BIAS = 0.3;        // two-way label position, 0 = source end
+  const ARROW_PAD = 5;     // tips stop this far outside the target's circle and name badge
+  const SPOTS = 12;        // candidate label spots per edge
+  const PILL_PAD = 2;      // labels keep this far from node circles and name badges
+  const ARROW_CLEAR = 55;  // min distance from a label centre to its arrow tip
+  const badgeWidthOf = (id: string) => id === setup.focalNode ? 118 : id === setup.opponentNode ? 138 : 72;
+  const routes = React.useMemo(() => {
+    type Box = { cx: number; cy: number; w: number; h: number };
+    // Gap between two boxes, or a box and a node (circle + name badge); negative = overlapping
+    const boxGap = (a: Box, b: Box) => Math.max(Math.abs(a.cx - b.cx) - (a.w + b.w) / 2, Math.abs(a.cy - b.cy) - (a.h + b.h) / 2);
+    const badgeBox = (id: string): Box => ({ cx: positions[id as AgentId].x, cy: positions[id as AgentId].y + RADIUS - 11, w: badgeWidthOf(id), h: 26 });
+    const nodeGap = (b: Box, id: string) => {
+      const c = positions[id as AgentId];
+      const nx = clamp(c.x, b.cx - b.w / 2, b.cx + b.w / 2), ny = clamp(c.y, b.cy - b.h / 2, b.cy + b.h / 2);
+      return Math.min(Math.hypot(nx - c.x, ny - c.y) - RADIUS - 2, boxGap(b, badgeBox(id)));
+    };
+    // Largest t in [lo, hi] with ok(t), given ok(lo) and !ok(hi) (one crossing)
+    const lastOk = (ok: (t: number) => boolean, lo: number, hi: number) => {
+      for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; }
+      return lo;
     };
 
-    const simulation = d3.forceSimulation(allNodes)
-      .force("x", d3.forceX((d: any) => d.initLx).strength((d: any) => d.isControl ? 0.1 : 1))
-      .force("y", d3.forceY((d: any) => d.initLy).strength((d: any) => d.isControl ? 0.1 : 1))
-      .force("collide", d3.forceCollide((d: any) => d.isControl ? 52 : RADIUS + 20).iterations(6))
-      .force("charge", d3.forceManyBody().strength((d: any) => d.isControl ? -200 : 0))
-      .force("boundary", boundaryForce)
-      .stop();
+    // Admin mode draws all 12 edges, so all of them count as shown (and get lanes)
+    const shown = new Set<string>(mode === 'admin' ? ALL_EDGES.map(e => e.id) : scenario?.activeEdgeIds || setup?.activeEdgeIds || []);
+    const all = ALL_EDGES.map(e => ({ id: e.id, s: e.source as string, t: e.target as string }));
+    if (setup.focalNode && setup.opponentNode) {
+      all.push({ id: 'decision-edge', s: setup.focalNode, t: setup.opponentNode });
+      shown.add('decision-edge');
+    }
+    const isShown = (s: string, t: string) => all.some(e => e.s === s && e.t === t && shown.has(e.id));
+    const centre = positions[setup.focalNode as AgentId];
+    let bowDecision = false; // set below: a straight decision arrow too short for its label bows like a lane
 
-    // 3. Fast-forward the simulation to final steady state
-    simulation.tick(500);
-
-    // 4. Extract results (clamp P1 as final safety net)
-    const results: Record<string, { x: number, y: number }> = {};
-    simNodes.forEach((node: any) => {
-      // P1 = 2*Label - Midpoint
-      results[node.id] = {
-        x: clamp(2 * node.x - node.mx, vbXMin, vbXMax),
-        y: clamp(2 * node.y - node.my, vbYMin, vbYMax)
+    const route = (e: typeof all[number], side: number) => {
+      const a = positions[e.s as AgentId], b = positions[e.t as AgentId];
+      const L = distance(a, b) || 1;
+      const nx = -(b.y - a.y) / L, ny = (b.x - a.x) / L; // right-hand normal (screen y points down)
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const twoWay = isShown(e.t, e.s) || (e.id === 'decision-edge' && bowDecision);
+      const isSpoke = e.s === setup.focalNode || e.t === setup.focalNode;
+      const outward = isSpoke || !centre ? 0 : Math.sign(nx * (mx - centre.x) + ny * (my - centre.y)) * OUT;
+      const off = outward + (twoWay ? side * (isSpoke ? SPOKE_LANE : LANE) : 0);
+      const cp = { x: mx + nx * off, y: my + ny * off };
+      const P = (t: number) => getBezierPoint(t, a, cp, b);
+      const pillW = e.id === 'decision-edge' ? 92 : 68; // decision pill incl. its ◀ ▶ drag hints
+      const pill = (t: number): Box => ({ cx: P(t).x, cy: P(t).y, w: pillW, h: 30 });
+      const tStart = findBezierTFromStart(a, cp, b, RADIUS);
+      // The arrow tip is drawn above the nodes: stop it outside the target's circle AND its name badge
+      const tEnd = lastOk(t => nodeGap({ cx: P(t).x, cy: P(t).y, w: 0, h: 0 }, e.t) >= ARROW_PAD, tStart, 1);
+      const tip = P(tEnd), nearEnd = P(clamp(tEnd - 0.02, 0, 1));
+      // Arrowhead triangle (marker: tip 2 past the path end, base 20 back, 16 wide)
+      const hl = distance(nearEnd, tip) || 1, ux = (tip.x - nearEnd.x) / hl, uy = (tip.y - nearEnd.y) / hl;
+      const head = [[2, 0], [-20, 8], [-20, -8]].map(([f, n]) => ({ cx: tip.x + f * ux - n * uy, cy: tip.y + f * uy + n * ux, w: 0, h: 0 }));
+      // Pill range: clear of the source node, the target node and the arrowhead
+      const tMin = lastOk(t => nodeGap(pill(t), e.s) < PILL_PAD, tStart, tEnd);
+      const tMax = lastOk(t => distance(P(t), tip) >= ARROW_CLEAR && head.every(h => boxGap(pill(t), h) >= PILL_PAD)
+        && nodeGap(pill(t), e.t) >= PILL_PAD, tStart, tEnd);
+      const bias = twoWay ? BIAS : 0.5;
+      const tPill = tMin <= tMax ? tMin + bias * (tMax - tMin) : tMin; // no room: keep the source clear
+      // Where else the pill may go, nearest to the preferred spot first
+      const spots = tMin < tMax
+        ? Array.from({ length: SPOTS + 1 }, (_, i) => tMin + (i / SPOTS) * (tMax - tMin)).sort((u, v) => Math.abs(u - tPill) - Math.abs(v - tPill))
+        : [];
+      return {
+        cp, start: P(tStart), end: tip, nearEnd, pill: pill(tPill), fits: tMin <= tMax,
+        spots: [tPill, ...spots].map(pill),
+        pts: Array.from({ length: 49 }, (_, i) => P(tStart + (i / 48) * (tEnd - tStart))),
       };
-    });
+    };
 
-    return results;
-  }, [positions, RADIUS]);
+    // Pills: each may sit at any of its spots (preferred spot first). Choose spots that keep pills
+    // off each other and off the other shown arrows, moving two pills at a time while that helps.
+    const ids = ['decision-edge', ...ALL_EDGES.map(e => e.id)].filter(id => all.some(e => e.id === id) && shown.has(id));
+    const placePills = (results: Record<string, ReturnType<typeof route>>) => {
+      const spots = ids.map(id => results[id].spots);
+      // Per spot: points of other shown arrows under the pill, and any node it would cover
+      const arrowHits = ids.map((id, i) => spots[i].map(b => ids.reduce((n, o) => o === id ? n :
+        n + results[o].pts.filter(q => boxGap(b, { cx: q.x, cy: q.y, w: 0, h: 0 }) < PILL_PAD).length, 0) +
+        100 * Object.keys(positions).filter(nd => nodeGap(b, nd) < PILL_PAD).length));
+      const pick = ids.map(() => 0);
+      const cost = () => ids.reduce((c, _, i) => c + arrowHits[i][pick[i]] + pick[i] / 100 +
+        ids.slice(0, i).reduce((n, _, j) => { const g = boxGap(spots[i][pick[i]], spots[j][pick[j]]); return g < PILL_PAD ? n + 100 - g : n; }, 0), 0);
+      let best = cost();
+      // ponytail: brute force over spot pairs (≤ 5 pills × 14 spots); runs only when something overlaps
+      for (let round = 0; round < 3 && best >= 1; round++) {
+        for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+          let keep = [pick[i], pick[j]];
+          for (let a = 0; a < spots[i].length; a++) for (let b = 0; b < spots[j].length; b++) {
+            pick[i] = a; pick[j] = b;
+            const c = cost();
+            if (c < best) { best = c; keep = [a, b]; }
+          }
+          [pick[i], pick[j]] = keep;
+        }
+      }
+      ids.forEach((id, i) => { results[id].pill = spots[i][pick[i]]; });
+      return best;
+    };
+
+    // Two-way pairs become two lanes: both keep right, or both keep left. Try every combination of
+    // sides and keep the one whose pills fit best; ties keep right.
+    // Labels are only drawn in survey mode, so admin mode keeps every pair on the right.
+    const pairs = all.filter(e => shown.has(e.id) && e.s < e.t && isShown(e.t, e.s)).map(e => [e.s, e.t].sort().join());
+    // With the partner at a top corner, the straight 您 → partner arrow leaves its label no room
+    // between 您 and the arrowhead: bow it (like a lane) and let the side search pick the side
+    const dec = all.find(e => e.id === 'decision-edge');
+    if (mode === 'survey' && dec && !isShown(dec.t, dec.s) && !route(dec, 1).fits) {
+      bowDecision = true;
+      pairs.push([dec.s, dec.t].sort().join());
+    }
+    let best: { cost: number; results: Record<string, ReturnType<typeof route>> } | null = null;
+    for (let m = 0; m < (mode === 'survey' ? 1 << pairs.length : 1); m++) {
+      const results = Object.fromEntries(all.map(e => {
+        const k = pairs.indexOf([e.s, e.t].sort().join());
+        return [e.id, route(e, k >= 0 && m & (1 << k) ? -1 : 1)];
+      }));
+      const cost = mode === 'survey' ? placePills(results) : 0;
+      if (!best || cost < best.cost) best = { cost, results };
+      if (cost < 1) break; // nothing overlaps
+    }
+    return best!.results;
+  }, [positions, scenario, setup, mode]);
 
   return (
     <svg
@@ -303,18 +325,8 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
         const color = getEdgeColor(edge.id);
         const opacity = getEdgeOpacity(edge.id);
 
-        const cp = edgeControlPoints[edge.id];
-        const cx = cp.x;
-        const cy = cp.y;
-        const cpPt = { x: cx, y: cy };
-
-        const tStart = findBezierTFromStart(start, cpPt, end, RADIUS);
-        const tEnd = findBezierTFromEnd(start, cpPt, end, RADIUS + 2);
-
-        const pStart = getBezierPoint(clamp(tStart, 0, 1), start, cpPt, end);
-        const pEnd = getBezierPoint(clamp(tEnd, 0, 1), start, cpPt, end);
-
-        const pathData = `M ${pStart.x} ${pStart.y} Q ${cx} ${cy} ${pEnd.x} ${pEnd.y}`;
+        const r = routes[edge.id];
+        const pathData = `M ${r.start.x} ${r.start.y} Q ${r.cp.x} ${r.cp.y} ${r.end.x} ${r.end.y}`;
 
         const isGradualMode = revealedEdgeIds !== undefined;
         const isRevealed = isGradualMode ? revealedEdgeIds!.has(edge.id) : true;
@@ -384,20 +396,8 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
         const dist = distance(start, end);
         if (!Number.isFinite(dist) || dist <= 1e-6) return null;
 
-        const mx = (start.x + end.x) / 2;
-        const my = (start.y + end.y) / 2;
-
-        const cp = edgeControlPoints['decision-edge'];
-        const ctrlX = cp ? cp.x : mx;
-        const ctrlY = cp ? cp.y : my;
-
-        const ctrlPt = { x: ctrlX, y: ctrlY };
-        const tStartDecision = findBezierTFromStart(start, ctrlPt, end, RADIUS);
-        const tEndDecision = findBezierTFromEnd(start, ctrlPt, end, RADIUS + 2);
-        const pStartDecision = getBezierPoint(clamp(tStartDecision, 0, 1), start, ctrlPt, end);
-        const pEndDecision = getBezierPoint(clamp(tEndDecision, 0, 1), start, ctrlPt, end);
-
-        const path = `M ${pStartDecision.x} ${pStartDecision.y} Q ${ctrlX} ${ctrlY} ${pEndDecision.x} ${pEndDecision.y}`;
+        const r = routes['decision-edge'];
+        const path = `M ${r.start.x} ${r.start.y} Q ${r.cp.x} ${r.cp.y} ${r.end.x} ${r.end.y}`;
 
         const dashSpeed = hasInteracted ? 1 - (decision / 100) * 0.6 : 0.7;
 
@@ -560,16 +560,14 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
 
               let roleTag = null;
               let roleFill = '';
-              let badgeWidth = 72; // base width for just the group name
+              const badgeWidth = badgeWidthOf(agent.id); // 72 group name only; 118 / 138 with 您 / 搭檔
 
               if (isDecisionMaker) {
                 roleTag = 'YOU';
                 roleFill = COLORS.highlight; // yellow/amber
-                badgeWidth = 118; // wider to accommodate 'YOU - GROUPNAME'
               } else if (isOpponent) {
                 roleTag = 'Partner';
                 roleFill = COLORS.rolePartnerHighlight;
-                badgeWidth = 138; // wider to accommodate 'Partner - GROUPNAME'
               }
 
               // Use white pill with colored text
@@ -621,45 +619,7 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
         const isActive = activeEdges.includes(edge.id);
         const opacity = getEdgeOpacity(edge.id);
 
-        const cp = edgeControlPoints[edge.id];
-        const cx = cp.x;
-        const cy = cp.y;
-
-        const tStart = findBezierTFromStart(start, { x: cx, y: cy }, end, RADIUS);
-        const tEnd = findBezierTFromEnd(start, { x: cx, y: cy }, end, RADIUS + 2);
-        const cpPt = { x: cx, y: cy };
-
-        const ARROW_CLEAR = 55;          // min px from arrowhead
-        const SRC_CLEAR = RADIUS + 38;   // min px from source node center
-
-        const pArrow = getBezierPoint(clamp(tEnd, 0, 1), start, cpPt, end);
-
-        // tMax: largest t still far enough from arrowhead (distance decreases as t→tEnd)
-        let tMax = tStart;
-        { let lo = tStart, hi = tEnd;
-          for (let i = 0; i < 10; i++) {
-            const tm = (lo + hi) / 2;
-            if (distance(getBezierPoint(tm, start, cpPt, end), pArrow) >= ARROW_CLEAR) lo = tm; else hi = tm;
-          }
-          tMax = lo; }
-
-        // tMin: smallest t far enough from source node center (distance increases as t→tEnd)
-        let tMin = tEnd;
-        { let lo = tStart, hi = tEnd;
-          for (let i = 0; i < 10; i++) {
-            const tm = (lo + hi) / 2;
-            if (distance(getBezierPoint(tm, start, cpPt, end), start) >= SRC_CLEAR) hi = tm; else lo = tm;
-          }
-          tMin = hi; }
-
-        // Valid range [tMin, tMax]. If constraints conflict, prioritise source clearance
-        // (covering the avatar is worse than clipping the arrowhead).
-        const tMid = tMin <= tMax
-          ? (tMin + tMax) / 2
-          : clamp(tMin, tStart, tEnd);
-        const midPoint = getBezierPoint(tMid, start, cpPt, end);
-        const midX = midPoint.x;
-        const midY = midPoint.y;
+        const { cx: midX, cy: midY } = routes[edge.id].pill;
 
         const isGradualMode = revealedEdgeIds !== undefined;
         const isRevealed = isGradualMode ? revealedEdgeIds!.has(edge.id) : true;
@@ -761,44 +721,7 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
         const dist = distance(start, end);
         if (!Number.isFinite(dist) || dist <= 1e-6) return null;
 
-        const mx = (start.x + end.x) / 2;
-        const my = (start.y + end.y) / 2;
-
-        const cp = edgeControlPoints['decision-edge'];
-        const ctrlX = cp ? cp.x : mx;
-        const ctrlY = cp ? cp.y : my;
-        const decCtrlPt = { x: ctrlX, y: ctrlY };
-
-        const tStartDecision = findBezierTFromStart(start, decCtrlPt, end, RADIUS);
-        const tEndDecision = findBezierTFromEnd(start, decCtrlPt, end, RADIUS + 2);
-
-        const ARROW_CLEAR = 55;
-        const SRC_CLEAR = RADIUS + 38;
-
-        const pArrowDec = getBezierPoint(clamp(tEndDecision, 0, 1), start, decCtrlPt, end);
-
-        let tMaxDec = tStartDecision;
-        { let lo = tStartDecision, hi = tEndDecision;
-          for (let i = 0; i < 10; i++) {
-            const tm = (lo + hi) / 2;
-            if (distance(getBezierPoint(tm, start, decCtrlPt, end), pArrowDec) >= ARROW_CLEAR) lo = tm; else hi = tm;
-          }
-          tMaxDec = lo; }
-
-        let tMinDec = tEndDecision;
-        { let lo = tStartDecision, hi = tEndDecision;
-          for (let i = 0; i < 10; i++) {
-            const tm = (lo + hi) / 2;
-            if (distance(getBezierPoint(tm, start, decCtrlPt, end), start) >= SRC_CLEAR) hi = tm; else lo = tm;
-          }
-          tMinDec = hi; }
-
-        const tMidDecision = tMinDec <= tMaxDec
-          ? (tMinDec + tMaxDec) / 2
-          : clamp(tMinDec, tStartDecision, tEndDecision);
-        const midPoint = getBezierPoint(tMidDecision, start, decCtrlPt, end);
-        const bx = midPoint.x;
-        const by = midPoint.y;
+        const { cx: bx, cy: by } = routes['decision-edge'].pill;
 
         return (
           <g style={{ transition: 'all 0.3s ease' }}>
@@ -908,12 +831,7 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
         const arrowColor = isUnrevealedActive ? COLORS.neutral : color;
         if (arrowColor === 'transparent') return null;
 
-        const cp = edgeControlPoints[edge.id];
-        const cpPt = { x: cp.x, y: cp.y };
-        const tEnd = findBezierTFromEnd(start, cpPt, end, RADIUS + 2);
-        const tNearEnd = clamp(tEnd - 0.02, 0, 1);
-        const pEnd = getBezierPoint(tEnd, start, cpPt, end);
-        const pNearEnd = getBezierPoint(tNearEnd, start, cpPt, end);
+        const { nearEnd: pNearEnd, end: pEnd } = routes[edge.id];
 
         return (
           <path
@@ -953,13 +871,7 @@ const NetworkGraph: React.FC<NetworkGraphProps> = ({
           edgeOpacity = 0.5;
         }
 
-        const cp = edgeControlPoints['decision-edge'];
-        const ctrlX = cp ? cp.x : (start.x + end.x) / 2;
-        const ctrlY = cp ? cp.y : (start.y + end.y) / 2;
-        const tEnd = findBezierTFromEnd(start, { x: ctrlX, y: ctrlY }, end, RADIUS + 2);
-        const tNearEnd = clamp(tEnd - 0.02, 0, 1);
-        const pEnd = getBezierPoint(tEnd, start, { x: ctrlX, y: ctrlY }, end);
-        const pNearEnd = getBezierPoint(tNearEnd, start, { x: ctrlX, y: ctrlY }, end);
+        const { nearEnd: pNearEnd, end: pEnd } = routes['decision-edge'];
 
         return (
           <path

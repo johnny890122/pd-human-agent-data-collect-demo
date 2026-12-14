@@ -88,6 +88,14 @@ E2E（`npm run test:e2e`，PC 與手機各跑一次；Phase 69 起整段旅程�
 7.「All Submission」的「Failed attempts (N)」分頁應列出本場次被拒的輸入（時間、輸入的代碼、裝置、原因）；Export Payments 末三欄為 Visit、Visit Started At、Pool Indexes，Export CSV 末五欄為 Visit、Visit Started At、Pool Index、Failed Attempts、Failed Attempt Reasons。
 8. 資料品質（REQ-420.42）：Valid／Invalid 表的「Failed attempts」欄＝這筆作答的代碼用過的裝置、或輸入這個代碼，在兩個場次被拒的次數；同裝置試過別的代碼（DEVICE_USED）、試過作廢代碼（VOIDED）或 3 次以上 INVALID 為紅色，其他非 0 為橘色。點數字在該列下方展開明細（時間、場次、輸入的代碼、裝置、原因）。例：步驟 6 之後，第一個瀏覽器那筆作答應為紅色。失敗紀錄 90 天後自動刪除，請在 90 天內匯出。
 
+### 8. 網絡圖箭頭與標籤 (REQ-409.7, Phase 80)
+`node scripts/graph-gallery/capture.mjs [--out <dir>] [--no-sheets]`（約 3 分鐘，自己啟動 Vite 於 3200 埠；e2e 執行中請勿同時跑）
+- 用問卷的 `NetworkGraph` 畫出 6 種頭像排列 × 1–4 條可見箭頭的所有組合（1,530 張，揭露與決策階段各算一次），從 SVG 讀回實際位置後量測
+- ✓ 繞圈、交叉、箭頭尖端壓到名牌、標籤蓋住自己的箭頭尖端、標籤壓到頭像或名牌、標籤重疊：0%
+- ✓ 標籤壓在別的箭頭上：4 條箭頭時 ≤ 3%（搭檔在上方角落、國下↔搭檔雙向加搭檔→您，28 張）
+- 輸出 `test-results/graph-gallery/<dir>/`：`report.json`（各 k 的比例與每張圖的問題）、`compare-reported.png`（助理回報的三題）、`single-edges.png`、`sweep/k<k>-<n>.png`（每張 64 格）
+- 手動看單張：`npx vite` → `/scripts/graph-gallery/index.html?k=4&layouts=2&decision=1&offset=40&count=12`
+
 ## 手動測試 GraphQL API
 
 ### 1. 啟動開發伺服器

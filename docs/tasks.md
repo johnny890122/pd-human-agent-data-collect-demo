@@ -3669,3 +3669,37 @@ Evidence names since Phase 69 (the table above is the Phase 68 record): the e2e 
 
 **Notes**: EC-24 runs locally only — it moves completion times in the database, and the e2e writes nothing to a remote database; a remote run records it as an observation. Program code is unchanged in this phase (tests and documents only), so unit tests and the simulation were not rerun.
 
+
+## Phase 80: Arrow Routing on the Network Graph (REQ-409.7)
+
+**Status**: ✅ Done (2026-12-14)
+
+- [x] **TASK-8001**: Requirements REQ-409.7 and change log; design Phase 80
+- [x] **TASK-8002**: `generateTrianglePositions`: corners (50, 55), (370, 55), (210, 410); 「您」 at (210, 180) [REQ-409.7]
+- [x] **TASK-8003**: `NetworkGraph`: `routes` memo replaces the force simulation — straight spokes, outer arcs, two-way lanes with the best side, arrow ends outside the name badge, label spots [REQ-409.7]
+- [x] **TASK-8004**: Render layers read `routes`; remove the `d3` import and the `d3` / `@types/d3` dependencies [REQ-409.7]
+- [x] **TASK-8005**: Graph gallery measures the real component (prototype copy removed); k = 1…4; `testing-guide.md` [REQ-409.7]
+- [x] **TASK-8006**: Run `tsc`, unit tests, `node scripts/graph-gallery/capture.mjs`, `npm run test:e2e`; check the intro figures (steps 2, 4, 5) and a scenario page; tick the phase
+- [x] **TASK-8007**: Labels stay off their own arrowhead; the decision line bows when a straight one leaves its label no room (partner at a top corner); gallery metric `bubbleOnOwnArrow` [REQ-409.7]. Found while picking decision-phase examples for the report: with the partner at a top corner, the 未決策 label covered its own arrowhead in 37–59% of decision screens, which no metric caught.
+
+**Verification (2026-12-14)**:
+- `tsc` is clean.
+- Unit tests: 107 pass, plus the 3 known `new-data-model.test.js` failures.
+- Graph gallery, 1,530 graphs (`test-results/graph-gallery/before-k4/` and `after-k4/`), share of 4-arrow graphs with a problem:
+
+  | Phase | Before | After |
+  |---|---|---|
+  | Reveal | 100% | 3% |
+  | Decision | 100% | 3% |
+
+  - A label covering its own arrowhead (TASK-8007): 15% before, 0% after, in both phases.
+
+  - The 3% left is a label touching a nearby arrow: 28 graphs, one crowded case at the partner's corner. It is always the same set of arrows: 國下 → 搭檔, 搭檔 → 國下 and 搭檔 → 您.
+  - For 1–2 arrows: 0%.
+  - 0% in every graph for loops, crossings, arrowheads on a name badge, labels on a node and overlapping labels. Before the change at 4 arrows, reveal / decision: loops 95% / 100%, arrowheads on a badge 97% / 97%, crossings 64% / 85%, overlapping labels 30% / 48%.
+  - The three reported questions were redrawn in `after-k4/compare-reported.png`.
+- `npm run test:e2e` passed on PC and phone: 562 checks, 0 failed (`test-results/e2e/20261214_101841/`). The intro step 5 figure and the scenario pages draw with the new routing.
+
+**Notes**:
+- The setup page still allows max k > 4. Graphs with 5 or more arrows use the same rules but are not checked.
+- The IRB question (the figures look different after the deploy) is open for the PI; see REQ-409.7.
